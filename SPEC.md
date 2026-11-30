@@ -158,6 +158,7 @@ Measured against Logic's orchestral brass and Studio Horns on three MIDI files (
 - **Bloom** (`e1_sec_bloom` / `e2_sec_bloom`, −1…1, appended; a modulation destination): the timbre over the first quarter second. Left: starts brighter and settles (τ 150 ms; trumpets, pop sections, staccato); right: starts darker and opens up (τ 250 ms, scaled by Dynamics; loud trombones and horns). It moves a timbre-only Dynamics (brightness, pulse width, drive), not the level. 0 = off, so states saved before v0.7 need no migration.
 - **Bodies:** Trombone's upper peaks +3 … +5 dB (1.4–5 kHz), Horn's 700 Hz / 1.1 kHz +1 / +3 dB.
 - **Presets:** Section Brass Init, Worship Section Horns and all of Pack 5 II retuned: velocity covers soft to loud (Dynamics 0.2 + 0.7 × velocity on most), releases 0.05–0.15 s (the reverb carries the tail), stabs hold while the key is down, Funk Brass Hits / Staccato Brass are real staccatos (Env 2 pulls Dynamics down after ~0.15 s), no vibrato on sections, Bloom per instrument, factory levels re-matched.
+- **Level:** brass output +3.5 dB inside the engine (the bell shelf takes energy out of the low end); presets re-levelled.
 - **Cost:** brass 8 notes ≈ +15 % (two more one-poles per player, the shelf); every other bench case within noise.
 
 #### Modelled (physical modelling) — experimental, last

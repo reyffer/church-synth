@@ -431,7 +431,8 @@ public:
 
         // --- body / bell -----------------------------------------------------------------
         const float mix = std::clamp (sp.bodyMix, 0.0f, 1.0f);
-        constexpr float kOut = 2.0f;
+        // (v0.7 brass: +3.5 dB, making up for the energy the bell shelf takes out of the low end.)
+        const float kOut = brass ? 3.0f : 2.0f;
         float pkP = 0.0f, pkB = 0.0f, pkN = 0.0f;
         float lvl = lv0;
         const float lvStep = (lv1 - lv0) / (float) n;

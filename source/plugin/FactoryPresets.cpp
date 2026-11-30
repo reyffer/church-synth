@@ -362,7 +362,7 @@ const std::vector<FactoryPreset>& factoryPresets()
           } },
         { "Section Brass Init", "Strings/Brass", "Starting point for brass on the Section engine: four players through a trumpet bell. Velocity and mod wheel = dynamics.",
           [] (B& b) {
-              b.set ("master_vol", 0.75f); // level-matched across the factory set
+              b.set ("master_vol", 0.5f); // level-matched across the factory set
               ensemble (b, 0, SectionBrass, SectionBodyTrumpet, 4);
               sec (b, 0, "dyn", 0.2f);
               b.route ("Velocity", "e1_sec_dyn", 0.7f).route ("Mod Wheel", "e1_sec_dyn", 0.35f);
@@ -404,7 +404,7 @@ const std::vector<FactoryPreset>& factoryPresets()
           } },
         { "Worship Section Horns", "Strings/Brass", "A soft bed of French horns under worship: dark, round and wide. Wheel swells them.",
           [] (B& b) {
-              b.set ("master_vol", 1.0f); // level-matched across the factory set
+              b.set ("master_vol", 0.66f); // level-matched across the factory set
               ensemble (b, 0, SectionBrass, SectionBodyHorn, 6, 0.88f);
               wheelDynamics (b, 0, 0.15f, 0.45f);
               b.route ("Velocity", "e1_sec_dyn", 0.5f);
