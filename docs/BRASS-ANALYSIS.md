@@ -1,52 +1,104 @@
 # Church Synth — Section brass vs sampled brass (2026-11-30)
 
-**Material.** Reyffer rendered one MIDI file (`brass_dev1.mid`: a 90 BPM rhythmic chord part, C / Dm / Am voicings around C5 with a low note, velocities 115–127, CC11 = 127, CC74 sweeping, keys held 167 ms (stabs) or 486 ms) through Logic's orchestral brass (Brass Ensemble, Full Brass) and Studio Horns (Pop Horns, Little Brazil, Mississippi Joint, Sugar Hill). The Brass Ensemble legato and staccato renders are identical to the normal one (to 1 LSB): the articulation switch didn't reach the bounce. All references are normalised to −0.1 dBFS. Church Synth v0.6.3 played the same file (`cs_state_test --render-midi`, 12 dB down so the limiter stays out) through the factory Section brass presets and Pack 5 II. Scripts: `tools/brass_analysis` (`brassmeasure.py`, `plot_env.py`). Chart: `brass-note-shape.png`. **Status: findings and plan; waiting for the go-ahead.**
+**Material** (Reyffer's renders, Logic libraries, all 48 kHz / 24-bit, normalised to −0.1 dBFS):
+- **Stabs** — `brass_dev1.mid`: 90 BPM rhythmic chord part, C / Dm / Am around C5 with a low note, velocities 115–127, keys held 167 ms or 486 ms. Orchestral Brass Ensemble, Full Brass; Studio Horns (Pop Horns, Little Brazil, Mississippi Joint, Sugar Hill); orchestral Trumpet, Trombone and French Horn sections, each normal / legato / staccato. The Brass Ensemble legato / staccato and the French Horn legato renders are identical to their normal ones (the articulation didn't reach the bounce); the others differ.
+- **Pads** — `brass_pad.mid`: three soft held chords (C3–G4, velocities 35–72, 5.3 s + 2.7 s + 2.7 s). Full Brass, Brass Ensemble, Studio Horns, Trumpets, Trombones, French Horns.
+- **Solos** — `brass_solo.mid`: a broken-chord line, velocities 41–104, notes overlapping (and the sustain pedal). Two solo trumpets and a solo trombone; all three play it as a mono legato line (22–23 of 24 notes joined to the previous one).
 
-## Measurements
-Medians over the chords. "Peak" = the note's own peak. Bands are relative to the 500 Hz–1 kHz average of the held notes. Pitch = the E5 in the C chords (alone at 659 Hz), relative to where it settles.
+Church Synth v0.6.3 played the same three files (`cs_state_test --render-midi`, 12 dB down so the limiter stays out) through the factory Section brass presets and Pack 5 II. Scripts: `tools/brass_analysis` (`brassmeasure.py` stabs, `padmeasure.py` pads, `solomeasure.py` solos, `velbright.py` / `keybright.py` brightness vs velocity / pitch, two chart scripts). Charts: `brass-note-shape.png` (stabs), `brass-pads-solos.png`. **Status: analysis done; plan below waiting for the go-ahead.**
 
-| | Studio Horns (4) | Orchestral (2) | Section Brass Init | Trumpet Section II | Horn Section II | RnB Brass Stab II | Gospel Brass II | Sharp Brass Stab II | Funk Brass Hits II | Staccato Brass II | Brass Blast II |
+## 1. Stabs (loud, short chords)
+Medians over the chords. Bands relative to the 500 Hz–1 kHz average of the held notes. Pitch = the E5 in the C chords, relative to where it settles.
+
+| | Studio Horns (4) | Orchestral ens. (2) | Section Brass Init | Trumpet Section II | Horn Section II | RnB Brass Stab II | Gospel Brass II | Sharp Brass Stab II | Funk Brass Hits II | Staccato Brass II | Brass Blast II |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Onset to −6 dB of peak (ms) | 14 … 20 | 20 | 17 | 14 | 9 | 10 | 6 | 7 | 4 | 4 | 6 |
 | Onset to −3 dB of peak (ms) | 27 … 36 | 38 | 28 | 24 | 14 | 15 | 11 | 10 | 5 | 6 | 10 |
-| Stab: level at key up vs peak (dB) | −5 … −2 | −1.6 | −1 | −2 | −3 | −5 | −4 | −10 | −34 | −27 | −9 |
-| Release: 30 ms after key up (dB) | −18 … −9 | −8 | −3 | −3 | −3 | −3 | −3 | −4 | −1 | −2 | −1 |
-| Release: 60 ms after key up (dB) | −30 … −16 | −15 | −5 | −5 | −5 | −6 | −4 | −7 | 0 | −3 | −2 |
+| Level at key up vs peak (dB) | −5 … −2 | −1.6 | −1 | −2 | −3 | −5 | −4 | −10 | −34 | −27 | −9 |
 | Release: time to −20 dB (ms) | 34 … 70 | 77 … 84 | 223 | 225 | 207 | 184 | 220 | 149 | 473 | 438 | 467 |
-| Brightness (centroid) 0–30 ms (Hz) | 1508 … 2429 | 1538 … 1580 | 1451 | 1524 | 1266 | 1518 | 1438 | 1859 | 1452 | 1300 | 1489 |
-| Brightness 250–450 ms (Hz) | 1292 … 2030 | 1248 … 1317 | 1374 | 1470 | 1178 | 1449 | 1319 | 1784 | 1154 | 1049 | 1399 |
 | Brightness change over the note | −12 … −22 % | −17 … −20 % | −6 % | −5 % | −3 % | −6 % | −8 % | −3 % | (decays) | (decays) | −7 % |
-| Band 250 Hz (dB) | −9 … −5 | −8 | −3 | −4 | +1 | −4 | −3 | −4 | −2 | −1 | −4 |
-| Band 2 kHz (dB) | −9 … −1 | −7 | −7 | −6 | −7 | −6 | −7 | −4 | −6 | −7 | −9 |
-| Band 3 kHz (dB) | −12 … −6 | −15 … −14 | −16 | −13 | −13 | −13 | −12 | −9 | −10 | −14 | −8 |
-| Band 4 kHz (dB) | −16 … −6 | −19 … −18 | −19 | −17 | −19 | −17 | −16 | −10 | −17 | −21 | −12 |
-| Band 6 kHz (dB) | −25 … −11 | −24 | −22 | −22 | −23 | −22 | −24 | −21 | −27 | −27 | −21 |
-| Band 8 kHz (dB) | −30 … −21 | −31 | −27 | −24 | −27 | −25 | −26 | −24 | −33 | −32 | −28 |
-| Noise share 0–40 ms (dB) | −11 … −6 | −8 | −11 | −11 | −6 | −12 | −6 | −12 | −7 | −6 | −6 |
-| Noise share, held (dB) | −17 … −7 | −14 | −15 | −16 | −7 | −16 | −8 | −17 | −7 | −7 | −7 |
-| Side/mid 400 Hz–2.5 kHz (dB) | −13 … −4 | −3 | −8 | −9 | −9 | −9 | −9 | −9 | 0 | 0 | −7 |
+| Band 3 kHz / 4 kHz (dB) | −12…−6 / −16…−6 | −15 / −19 | −16 / −19 | −13 / −17 | −13 / −19 | −13 / −17 | −12 / −16 | −9 / −10 | −10 / −17 | −14 / −21 | −8 / −12 |
+| Band 6 kHz / 8 kHz (dB) | −25…−11 / −30…−21 | −24 / −31 | −22 / −27 | −22 / −24 | −23 / −27 | −22 / −25 | −24 / −26 | −21 / −24 | −27 / −33 | −27 / −32 | −21 / −28 |
 | Pitch 0–30 ms (cents) | −32 … −1 | +9 … +11 | −17 | −15 | −8 | −12 | −16 | −15 | −17 | −20 | −10 |
-| Pitch 30–60 ms (cents) | −19 … +10 | −8 | −4 | −4 | −1 | −5 | −3 | −6 | −15 | −12 | 0 |
-| Held level wobble (dB sd) | 1 … 2.5 | 1.3 | 0.8 | 0.9 | 1.1 | 1.5 | 1.2 | 1.8 | 4 | 4 | 1.2 |
+| Noise share 0–40 ms / held (dB) | −11…−6 / −17…−7 | −8 / −14 | −11 / −15 | −11 / −16 | −6 / −7 | −12 / −16 | −6 / −8 | −12 / −17 | −7 / −7 | −6 / −7 | −6 / −7 |
+| Side/mid 400 Hz–2.5 kHz (dB) | −13 … −4 | −3 | −8 | −9 | −9 | −9 | −9 | −9 | 0 | 0 | −7 |
 
-## What it says
-1. **Note endings are the big difference.** A real section stops: 20 dB down in 34–41 ms (Studio Horns) to 70–84 ms (orchestral, pop). Ours takes 150–470 ms, so stabs smear into each other and sound like a synth with a release. The presets' Env Amp release (0.2–0.6 s, slow-starting curve) does this; the engine adds nothing measurable. With our envelope's release curve, −20 dB comes at ≈0.74 × the Release time, so **Release 0.05 s ≈ Studio Horns, 0.1 s ≈ orchestral** (the shape then also matches: about −7 dB at 30 ms and −14 dB at 60 ms for 0.1 s).
-2. **Real stabs bloom; ours hit.** Even the hardest reference stab takes 27–38 ms to come within 3 dB of its peak and holds there until the key goes up (−1.5 … −5 dB). Our stab presets jump there in 5–15 ms (Section Attack 0.8–1.0) and some decay hard inside the note (Funk Brass Hits −34 dB, Staccato −27, Sharp −10, Blast −9 by key up): that is a synth stab, not players. Section Brass Init and Trumpet Section II (Attack 0.4–0.75) already have the real shape.
-3. **Brightness relaxes during the note.** Every reference is brightest in its first ~120 ms and 12–22 % darker (centroid) by 250–450 ms: the players hit the note, then settle. Ours stays within 3–8 %. Blat today is a ~50 ms burst; the real effect is gentler and ~5× longer.
-4. **Already right:** the spectrum against the orchestral libraries (within ~3 dB from 1 to 8 kHz), the scoop (ours −8 … −17 cents in the first 30 ms, gone by 60 ms; Studio Horns −1 … −32), the breath/noise share, the held level wobble (ensemble beating), stereo (between the close Studio Horns and the roomy orchestral ones).
-5. **Studio Horns are brighter at 3–6 kHz** (up to +8 dB over ours) with less 250 Hz (ours −3 vs −5 … −9) and a narrower image: the close-miked pop section sound. None of our bodies is voiced like that.
-6. **Level at full velocity:** RnB Brass Stab II peaks about +3 dBFS before the limiter on these 4-note ff chords (presets are levelled at velocity 100), so the limiter squashes its attacks in exactly this kind of playing.
+**Sections and articulations** (same stab MIDI):
 
-## Plan (proposed)
-Nothing here touches the strings: every change is a preset value or sits in the brass branch of the Section engine, so brass can go ahead before the strings references.
+| | Trumpets | Trumpets legato | Trumpets staccato | Trombones | Trombones legato | Trombones staccato | French Horns | French Horns staccato |
+|---|---|---|---|---|---|---|---|---|
+| Onset to −3 dB of peak (ms) | 41 | 39 | 44 | 80 | 88 | 26 | 81 | 54 |
+| Level at key up vs peak (dB) | −1.7 | −1.5 | −6.5 | −2.9 | −2.7 | −10.5 | −2.3 | −3.4 |
+| Longer notes: peak over held level (dB) | 2.8 | 2.7 | 15.2 | 2.4 | 2.3 | 17.5 | 3.0 | 15.4 |
+| Release: time to −20 dB (ms) | 81 | 77 | 144 | 84 | 78 | 108 | 68 | 121 |
+| Brightness 0–30 ms → 250–450 ms (Hz) | 1410 → 1286 | 1584 → 1496 | 1893 → 1155 | **740 → 1891** | **788 → 2123** | 1692 → 730 | **717 → 1039** | 1629 → 747 |
 
-1. **Presets (Section Brass Init, Worship Section Horns, Pack 5 II):** Env Amp Release 0.05–0.07 s for pop / soul stabs, 0.1–0.12 s for section and orchestral sounds (longer only on the soft horn pads); the tail comes from the reverb. Stab presets hold (Sustain 1) and use Attack ≈ 0.4–0.6 so they bloom like the references; they are short because they are played short. Funk Brass Hits keeps its fixed short length, but as a hold-then-stop (a one-shot Function on Amp Mod) instead of a decay. Re-level at full velocity, not only at 100.
-2. **Engine, brass only: brightness settle.** After the onset the brass brightness eases down about 0.3 octave over ~250 ms (more when loud), on top of Dynamics. It changes every brass sound a little (brighter first 100 ms, then the same as now). Blat stays as the short burst.
-3. **Engine, brass only: Attack range.** Attack 1 today reaches −3 dB in 5 ms, faster than any real stab. Remap the brass range so 1 ≈ the hardest reference (−3 dB at ~25 ms) and leave the punch to Blat and the brightness settle. Strings unchanged.
-4. **New body "Studio Section"** (appended to the body list): close-miked pop / soul horns, +4 … +8 dB at 3–6 kHz and less 250 Hz than Trumpet. Existing bodies unchanged. Used by the pop / R&B / funk presets.
-5. Re-render, re-measure against the table above, then a level-matched A/B in MainStage.
+- Loud trombones and horns **get brighter** over the first ~250 ms (×2.5 and ×1.5): the brassy build. Trumpets and the pop sections settle slightly darker instead.
+- **Staccato** is its own shape: about 100 ms of tone, then it dies away by itself (on average 15–18 dB below the peak from 150 to 450 ms, even with the key held) and gets much darker (−39 … −57 %). Trombone staccato is the fastest onset of all (26 ms).
+- Legato vs normal makes almost no difference on chord stabs (expected: nothing overlaps).
 
-## Still to get (Reyffer)
-- Staccato and legato renders that really switch articulation (or the library's own short / long patches).
-- One softer pass (velocities ~50–60, CC1 / CC11 ~50) to check Dynamics → brightness and level.
-- A solo trumpet line (legato and detached) for Solo Trumpet II / Flugelhorn II.
+## 2. Pads (soft, held chords)
+| | Full Brass | Brass Ens. | Studio Horns | Trumpets | Trombones | French Horns | Section Brass Init | Trumpet Section II | Trombone Section II | Horn Section II | French Horns II | Velvet RnB Brass II |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Chord to −10 dB of its max (ms) | 59 | 55 | 9 | 43 | 81 | 57 | 13 | 9 | 17 | 7 | 45 | 39 |
+| Chord to −3 dB of its max (ms) | 287 | 285 | 19 | 251 | 313 | 409 | 61 | 31 | 93 | 23 | 1333 | 109 |
+| Level 1–1.5 s / 4.5–5.2 s vs max (dB) | −4.2 / −4.3 | −4.2 / −4.6 | −3.6 / −13 | −3.7 / −5.3 | −4.1 / −7.2 | −4.3 / −4.0 | −3.3 / −4.2 | −3.2 / −4.0 | −4.0 / −4.5 | −5.2 / −3.8 | −5.3 / −5.9 | −2.0 / −3.9 |
+| Band 1 kHz (dB vs 250–500 Hz) | −10 | −9 | −6 | −4 | −6 | −11 | −13 | −12 | −13 | −11 | −21 | −21 |
+| Band 2 kHz | −12 | −12 | −11 | −7 | −34 | −26 | −15 | −15 | −21 | −15 | −25 | −30 |
+| Band 3 kHz | −26 | −25 | −17 | −21 | −51 | −34 | −20 | −18 | −24 | −18 | −35 | −36 |
+| Band 4 kHz | −44 | −45 | −27 | −38 | −60 | −47 | −24 | −23 | −28 | −24 | −39 | −45 |
+| Band 6 kHz | −57 | −57 | −39 | −52 | −70 | −63 | −31 | −30 | −35 | −31 | −47 | −56 |
+| Pitch wobble, top note (cents sd @ Hz) | 1.8 @ 2.5 | 1.8 @ 2.2 | 8.1 @ 3.6 | 2.0 @ 2.5 | 3.3 @ 3.9 | 5.7 @ 2.2 | 4.0 @ 6.1 | 4.2 @ 6.1 | 2.8 @ 3.9 | 7.4 @ 3.9 | 4.7 @ 3.3 | 6.6 @ 2.8 |
+| Dip at the chord change (dB) | −6.5 | −5.4 | −0.5 | −5.2 | −10 | −9.8 | −1.6 | −1.4 | −1.5 | −1.5 | −2.4 | −6.5 |
+
+- **Soft brass starts slowly:** 250–410 ms to come within 3 dB (orchestral), against 30–40 ms (trumpets) and 80 ms (trombones, horns) when loud. Ours barely changes with velocity (23–93 ms soft; French Horns II is slow only because its preset swells).
+- **Soft brass is very dark above 2 kHz:** between 2 and 4 kHz the libraries fall 21–33 dB (Studio Horns 16); ours 7–9 dB. At 4 kHz ours is at −23 … −28 where the orchestral libraries are at −38 … −60 (Studio Horns −27). It is the tone itself, not the breath noise (with Noise 0 the bands are identical to 0.1 dB): the players' 12 dB low-pass is too gentle when soft.
+- **No vibrato in sections:** the top note only drifts 2–3 cents at 2–4 Hz (ensemble). Several of ours run a 6 Hz vibrato of 4–7 cents.
+- A held chord sags 3–5 dB in its first second or two, then holds (ours too).
+
+## 3. Solos (mono legato line)
+| | Trumpet 1 | Trumpet 2 | Trombone | Solo Trumpet II | Flugelhorn II | Muted Trumpet II |
+|---|---|---|---|---|---|---|
+| Legato: pitch arrives (ms) | 54 | 42 | 53 | 38 | 53 | 32 |
+| Legato: level dip at the join (dB) | −15 | −20 | −18 | −3.4 | −3.4 | −4.3 |
+| Re-started note to −3 dB (ms) | 59 | 58 | 47 | 14 | 32 | 21 |
+| Vibrato on 1 s notes (cents sd) | 2.5 | 2.3 | 2.3 | 0 | 2.9 | 0 |
+| Brightness, low notes ≤ A3 / high ≥ D4 (Hz) | 989 / 1371 | 1511 / 1806 | 860 / 1027 | 437 / 788 | 255 / 442 | 743 / 1308 |
+| Brightness rise per octave of pitch (octaves) | 0.58 | 0.38 | 0.20 | 0.87 | 0.78 | 0.75 |
+| Harmonics 6–12 vs fundamental (dB) | −1 … +3 | +7 … +9 | −9 … −5 | −18 … −14 | −34 … −28 | −7 … −6 |
+
+- **The bell sets the brightness, not the note:** in the libraries brightness rises only 0.2–0.6 octave per octave of pitch, so low notes are nearly as bright as high ones. Ours follows the note almost 1:1 (0.75–0.87), so our low trumpet notes are 1.2–1.8 octaves too dark and Solo Trumpet II is about an octave too dark overall (its upper harmonics 15–25 dB too low).
+- **Legato joins dip deeply:** the libraries drop 15–20 dB for a few tens of ms at each slur and come back within 50–110 ms; the pitch moves in 40–55 ms. Our pitch timing matches; our dip is only 3–4 dB.
+- Velocity changed the trumpets' brightness little in this phrase (velocities 41–104); level and attack time changed more.
+
+## What it says (all three together)
+1. **Note endings:** a real section is 20 dB down 35–85 ms after the key goes up; ours takes 150–470 ms. From the presets' amp Release (0.2–0.6 s). Release 0.05 s ≈ Studio Horns, 0.1 s ≈ orchestral (shape matches too).
+2. **Attack depends on loudness:** loud trumpets −3 dB in 30–40 ms, loud trombones / horns 80 ms, soft brass 250–410 ms. Ours is fixed per preset and mostly fast (5–30 ms on the stab presets, 23–93 ms on soft pads).
+3. **Brightness doesn't follow the note:** real brass brightness rises 0.2–0.6 octave per octave; ours ~0.8. Low notes and solos come out dull.
+4. **Soft = steep top:** soft real brass loses 21–33 dB between 2 and 4 kHz; ours 7–9 dB (the 12 dB player filter is too gentle at low Dynamics). Loud, ours already matches the orchestral spectrum within ~3 dB.
+5. **Brightness during the note depends on the instrument:** trumpets / pop sections settle 12–22 % darker; loud trombones and horns build ×1.5–2.5 over 250 ms; staccato darkens 39–57 % as it dies. Ours stays flat.
+6. **Slurs dip deeply:** −15 … −20 dB at a legato join (ours −3 … −4); pitch timing already right.
+7. **Short notes:** a stab holds until the key goes up (ours: several presets decay inside the note); a staccato articulation gives ~100 ms of tone then dies 15–18 dB and darkens, whatever the key length.
+8. **Vibrato:** none in sections and pads (2–3 cents of drift at 2–4 Hz); ~2.5 cents on 1 s solo notes. Some of our section presets have a 6 Hz vibrato.
+9. **Already right:** the loud spectrum (orchestral), the scoop, breath / noise share, ensemble wobble, stereo, legato pitch timing.
+10. **Level:** RnB Brass Stab II peaks ≈ +3 dBFS before the limiter on full-velocity 4-note chords.
+
+## Plan (proposed, brass only — strings untouched)
+Engine, in the brass branch of the Section engine (strings keep today's behaviour bit for bit; a test checks it):
+1. **Bell brightness:** the players' filter follows the note at ~0.4 octave per octave around a fixed centre (by C4 about where it is now), so low notes get the brightness they lack and high notes barely change.
+2. **Attack follows Dynamics:** at the same Attack setting, soft notes start up to ~7× slower than loud ones (≈ 300 ms vs 40 ms). Attack 1 = the hardest real stab (−3 dB at ~25 ms), not 5 ms.
+3. **Soft tone:** a second 12 dB stage in each player that opens with Dynamics, so soft brass falls 24 dB / octave above its cutoff and loud brass stays as now.
+4. **Deeper slur:** legato joins dip about 15 dB for ~40 ms (pitch glide timing unchanged).
+5. **New control "Bloom"** (appended, per engine; 0 = today's behaviour, so old presets don't change from it): brightness over the first ~250 ms of a note: below 0 it settles darker (trumpets, pop sections), above 0 it builds (trombones, horns at forte).
+
+Presets (Section Brass Init, Worship Section Horns, all of Pack 5 II):
+6. Release 0.05–0.07 s (pop / soul / funk), 0.1–0.12 s (section, orchestral); longer only where the sound is meant to bloom away.
+7. Stabs hold until the key goes up; Staccato Brass and Funk Brass Hits get the staccato shape (≈100 ms, then a 15 dB fall with Bloom darkening) through a one-shot function, not a decay from the first millisecond.
+8. No vibrato on sections and pads; light (≈2–3 cents) and late on the solos, more on aftertouch / mod wheel as now.
+9. Bloom per family: trumpets / pop −; trombones / horns +; Trombone Section II and French Horns II get the build.
+10. Re-level at full velocity as well as at 100.
+11. Only if the measurements still show it after 1–3: a "Studio Section" body for the close-miked pop horns (+4 … +8 dB at 3–6 kHz).
+
+Then: re-render all three MIDI files, re-measure against the tables above, bench gate (the extra filter stage costs a little per player), Pack 5 II re-exported, A/B in MainStage.
+
+**Effect on existing sounds:** 1–4 change every saved brass sound (brighter low notes, slower soft attacks, darker soft top, deeper slurs). 5 doesn't (0 = off). Strings, organ and everything else: no change.
