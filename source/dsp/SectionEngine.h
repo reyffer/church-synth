@@ -28,6 +28,12 @@
 //    (0.4 octave per octave around C5); the attack slows down when soft (up to ~8x); a second
 //    12 dB stage closes the top when soft; Bloom moves the timbre over the first ~250 ms
 //    (settle darker / build brighter). Strings are unchanged.
+//  - Strings since v0.8 (docs/STRINGS-ANALYSIS.md): the bow speaks in two stages (to about
+//    -10 dB, then a swell), both slower when soft (mf ~-3 dB at 0.2-0.3 s, pp ~0.5-0.7 s; at
+//    full Dynamics as before); each stroke starts with a bow scrape (broadband noise, ~120 ms,
+//    not tied to the tone's level); Width also delays each player into the far channel (seat
+//    based, under 1 ms at Width 0.7) and tilts the two sides' body peaks, so the section is as
+//    wide as a room recording. Width 0 stays mono. Brass is bit for bit as in v0.7.
 //
 // No unison (the players replace it). A hard cap of 64 player oscillators per
 // instance: players per note = min(Players, 64 / max voices).
@@ -37,6 +43,7 @@
 #include "Params.h"
 
 #include <array>
+#include <memory>
 #include <cmath>
 
 namespace cs
@@ -168,7 +175,18 @@ private:
 
 class SectionEngine
 {
+    // Strings tuning (v0.8, against sampled sections; see docs/STRINGS-ANALYSIS.md).
+    static constexpr float kSpeakSoft = 3.5f;    // first stage (to about -10 dB): x(1 + this * soft^0.9)
+    static constexpr float kSwellSoft = 5.5f;    // second stage (the swell): x(1 + this * soft^0.86)
+    static constexpr float kScrape = 3.5f;       // bow scrape at the start of a stroke (rises in ~8 ms, gone by ~150 ms)
+    static constexpr float kLagSeat = 0.0009f;   // far-channel delay at the edge seat, Width 1 (s)
+    static constexpr float kLagScatter = 0.0003f;
+    static constexpr float kBodySpread = 0.25f;  // left / right body peak gains differ by up to this at Width 1
+    static constexpr int kRingSize = 128, kRingMask = kRingSize - 1, kRingMax = 120;
+
 public:
+    SectionEngine() : wd (std::make_unique<WidthState>()) {}
+
     void setSampleRate (float sr) noexcept
     {
         sampleRate = sr;
@@ -176,7 +194,7 @@ public:
         loadedBody = -1;
     }
 
-    void startNote (const EngineParams&, uint32_t seed) noexcept
+    CS_NOINLINE void startNote (const EngineParams&, uint32_t seed) noexcept
     {
         rng.seed (seed ^ 0xC0FFEEu);
         fresh = true;
@@ -185,6 +203,12 @@ public:
             pl.amp = 0.0f;
             pl.lp1[0] = pl.lp1[1] = pl.lp2[0] = pl.lp2[1] = 0.0f;
             pl.osc.reset (rng.uni());
+        }
+        for (int k = 0; k < sectiondsp::kMaxPlayers; ++k)
+        {
+            std::fill (std::begin (wd->ring[k]), std::end (wd->ring[k]), 0.0f);
+            wd->w[k] = 0;
+            wd->tau[k] = -1.0f;
         }
         for (auto& c : bp)
             for (auto& st : c)
@@ -203,6 +227,7 @@ public:
     {
         tNote = 0;
         attackEnv = 1.0f;
+        scrapeEnv = scrapeRise = 1.0f;
     }
 
     // Legato note change (Mono Legato): the slur.
@@ -244,6 +269,9 @@ public:
         // Envelopes of the attack (control rate).
         const float bite = std::clamp (sp.bite, 0.0f, 1.0f);
         attackEnv *= std::exp (-dt / (brass ? 0.04f : 0.05f));
+        // Strings: the bow's scrape at the start of a stroke (a quick rise, then gone as the
+        // string speaks: see below).
+        const float scrape = brass ? 0.0f : scrapeEnv * (1.0f - scrapeRise);
         slurEnv *= std::exp (-dt / 0.045f);
         // Brass slur: a deep, short dip (8 ms down, then back with tau 40 ms), measured on
         // sampled solo trumpets / trombone (-15 .. -20 dB at the join, -3 dB again after ~50 ms).
@@ -302,12 +330,26 @@ public:
         // Strings: 180 ms .. 12 ms. Brass (v0.7): 150 ms .. 15 ms when loud (Attack 1 = the hardest
         // sampled stab), and much slower when soft (mf ~7x, as sampled brass: -3 dB at ~35 ms at ff,
         // 250-400 ms at p-mf), at most 0.3 s.
+        // Strings (v0.8): the bow speaks to about -10 dB first, then the tone swells, both slower
+        // when soft (sampled sections at mf: -10 dB at ~90 ms, -3 dB at ~300 ms; pp ~150 / ~450 ms).
+        // At full Dynamics both stages are the old single one (v0.7), so marcato stays as it was.
+        const float tb = 0.18f * std::exp2 (-3.9f * att);
+        const float soft = 1.0f - dyn;
         const float tau = brass ? std::min (0.3f, 0.15f * std::exp2 (-3.3f * att) * (1.0f + 40.0f * std::pow (1.0f - dyn, 2.2f)))
-                                : 0.18f * std::exp2 (-3.9f * att);
+                                : tb * (1.0f + kSwellSoft * std::pow (soft, 0.86f));
         const float attCoef = 1.0f - std::exp (-dt / tau);
         // Brass: the first third of the level arrives at the loud speed, the rest at the soft one
         // (sampled soft brass is -10 dB within ~50 ms, then creeps up over 300-400 ms).
-        const float attCoefFast = brass ? 1.0f - std::exp (-dt / std::min (tau, 0.3f * std::exp2 (-3.3f * att))) : attCoef;
+        const float attCoefFast = brass ? 1.0f - std::exp (-dt / std::min (tau, 0.3f * std::exp2 (-3.3f * att)))
+                                        : 1.0f - std::exp (-dt / (tb * (1.0f + kSpeakSoft * std::pow (soft, 0.9f))));
+        if (! brass)
+        {
+            // The scrape lasts while the string is still catching: short on a quick, hard stroke,
+            // ~150 ms on a slow one.
+            const float speakTau = tb * (1.0f + kSpeakSoft * std::pow (soft, 0.9f));
+            scrapeEnv *= std::exp (-dt / std::clamp (0.35f * speakTau, 0.012f, 0.05f));
+            scrapeRise *= std::exp (-dt / 0.008f);
+        }
         const float sfz = brass ? std::max (0.0f, att - 0.7f) / 0.3f * 0.6f * dyn : 0.0f;
         // Brass held notes lean in and settle: about +2.5 dB around 0.35 s when soft, back by ~1.5 s
         // (all the sampled brass pads), nothing at full Dynamics.
@@ -357,6 +399,19 @@ public:
             float g = amp0 * norm, gStep = (pl.amp - amp0) * norm / (float) n;
             float gl, gr;
             panGainsEP (pos + width * 0.85f * pl.seat, gl, gr);
+            // Strings: the player reaches the far channel a little later (spaced microphones),
+            // gliding to the new delay over the block when Width moves.
+            const float tauNew = brass ? 0.0f : std::min (width * wd->lag[k] * sampleRate, (float) kRingMax);
+            const float tau0 = wd->tau[k] < 0.0f ? tauNew : wd->tau[k];
+            float tauS = tau0;
+            const float tauStep = (tauNew - tau0) / (float) n;
+            wd->tau[k] = tauNew;
+            // (gains of the direct and the late copy into each channel)
+            const bool lateLeft = wd->lagLeft[k];
+            const float gLd = lateLeft ? 0.0f : gl, gLl = lateLeft ? gl : 0.0f;
+            const float gRd = lateLeft ? gr : 0.0f, gRl = lateLeft ? 0.0f : gr;
+            int w = wd->w[k];
+            float* const ring = wd->ring[k];
             float s1 = pl.lp1[0], s2 = pl.lp2[0], s3 = pl.lp1[1], s4 = pl.lp2[1];
             for (int i = 0; i < n; ++i)
             {
@@ -372,9 +427,25 @@ public:
                 }
                 x *= g;
                 g += gStep;
-                dryL[i] += x * gl;
-                dryR[i] += x * gr;
+                if (brass)
+                {
+                    dryL[i] += x * gl;
+                    dryR[i] += x * gr;
+                }
+                else
+                {
+                    ring[w] = x;
+                    const int ti = (int) tauS;
+                    const float fr = tauS - (float) ti;
+                    const float y0 = ring[(w - ti) & kRingMask], y1 = ring[(w - ti - 1) & kRingMask];
+                    const float late = y0 + fr * (y1 - y0);
+                    w = (w + 1) & kRingMask;
+                    tauS += tauStep;
+                    dryL[i] += x * gLd + late * gLl;
+                    dryR[i] += x * gRd + late * gRl;
+                }
             }
+            wd->w[k] = w;
             pl.lp1[1] = s3;
             pl.lp2[1] = s4;
             pl.lp1[0] = s1;
@@ -414,7 +485,13 @@ public:
             const float a1 = 1.0f / (1.0f + g * (g + kq)), a2 = g * a1, a3 = g * a2;
             const float boost = 1.0f + 3.0f * bite * attackEnv + (brass ? -0.5f * slurE : 1.5f * slurEnv);
             const float avgAmp = player[0].amp;
-            const float lvl = noiseAmt * 0.35f * (0.2f + 0.8f * dyn) * boost * std::min (1.0f, avgAmp + attackEnv * 0.5f);
+            float lvl = noiseAmt * 0.35f * (0.2f + 0.8f * dyn) * boost * std::min (1.0f, avgAmp + attackEnv * 0.5f);
+            // Strings: the scrape before the string speaks, not tied to the tone's level (so it
+            // stands out more when soft, where the tone comes slowly). Sampled sections: 6-8 dB
+            // more noise in the first 120 ms than in the sustain at mf, 13-20 dB at pp.
+            if (! brass)
+                lvl += noiseAmt * 0.35f * kScrape * (1.0f + 0.5f * dyn) * scrape;
+            const float air = brass ? 0.12f : 0.12f + 0.5f * scrape; // the scrape is broader than the held bow noise
             for (int i = 0; i < n; ++i)
             {
                 const float x = rng.bi();
@@ -424,7 +501,7 @@ public:
                 nsv.ic1 = 2.0f * v1 - nsv.ic1;
                 nsv.ic2 = 2.0f * v2 - nsv.ic2;
                 // band around the note plus a little air above it
-                nz[i] = (v1 * 0.8f + (x - kq * v1 - v2) * 0.12f) * lvl;
+                nz[i] = (v1 * 0.8f + (x - kq * v1 - v2) * air) * lvl;
             }
             anyNoise = true;
         }
@@ -433,6 +510,14 @@ public:
         const float mix = std::clamp (sp.bodyMix, 0.0f, 1.0f);
         // (v0.7 brass: +3.5 dB, making up for the energy the bell shelf takes out of the low end.)
         const float kOut = brass ? 3.0f : 2.0f;
+        // Strings: the two sides' bodies differ a little with Width (the room is not symmetric).
+        if (! brass)
+            for (int k = 0; k < peaks; ++k)
+            {
+                const float d = width * kBodySpread * ((k & 1) ? -1.0f : 1.0f); // alternate peaks lean left / right
+                wd->gk[0][k] = gk[k] * (1.0f + d);
+                wd->gk[1][k] = gk[k] * (1.0f - d);
+            }
         float pkP = 0.0f, pkB = 0.0f, pkN = 0.0f;
         float lvl = lv0;
         const float lvStep = (lv1 - lv0) / (float) n;
@@ -442,6 +527,7 @@ public:
             float y[2];
             for (int ch = 0; ch < 2; ++ch)
             {
+                const float* gch = brass ? gk : wd->gk[ch];
                 float body = direct * x[ch];
                 if (mix > 0.0f)
                 {
@@ -451,7 +537,7 @@ public:
                         const float v = b0[k] * x[ch] + st[k].s1;
                         st[k].s1 = -a1c[k] * v + st[k].s2;
                         st[k].s2 = -b0[k] * x[ch] - a2c[k] * v;
-                        body += gk[k] * v;
+                        body += gch[k] * v;
                     }
                 }
                 y[ch] = (x[ch] + mix * (body * bodyNorm - x[ch])) * lvl * kOut;
@@ -506,8 +592,20 @@ private:
     float dcX[2] {}, dcY[2] {}, bellLp[2] {};
     int tNote = 0;
     bool fresh = true;
-    float dynSm = -1.0f, attackEnv = 0.0f, slurEnv = 0.0f, slurT = -1.0f;
+    float dynSm = -1.0f, attackEnv = 0.0f, slurEnv = 0.0f, slurT = -1.0f, scrapeEnv = 0.0f, scrapeRise = 0.0f;
     Rng rng;
+    // Strings width state, outside the object (allocated with it, on the message thread) so a
+    // Voice keeps its size and layout: the other engines' benchmarks stay where they were.
+    struct WidthState
+    {
+        float ring[sectiondsp::kMaxPlayers][kRingSize] {}; // each player's late copy
+        float lag[sectiondsp::kMaxPlayers] {};             // far-channel delay at Width 1 (s)
+        float tau[sectiondsp::kMaxPlayers] {};             // current delay (samples), -1 = not set yet
+        bool lagLeft[sectiondsp::kMaxPlayers] {};          // which channel hears it later
+        int w[sectiondsp::kMaxPlayers] {};
+        float gk[2][sectiondsp::kMaxPeaks] {};             // left / right body peak gains
+    };
+    std::unique_ptr<WidthState> wd;
 
     // Each player's own values, seeded from the key: a chord always sounds the same.
     void seatPlayers (float keyF, int np, const SectionParams& sp) noexcept
@@ -540,6 +638,17 @@ private:
         }
         for (int k = 0; k < np; ++k)
             player[k].delay -= minDelay; // the first player starts at once
+        // Strings width: inter-channel delay from the seat plus a little scatter (its own
+        // generator, so the other values are as before).
+        Rng q;
+        q.seed (0x51ED270Bu ^ (uint32_t) ((int) std::lround (keyF) + 1000) * 2246822519u);
+        for (int k = 0; k < np; ++k)
+        {
+            auto& pl = player[k];
+            const float lag = kLagSeat * pl.seat + kLagScatter * q.bi();
+            wd->lag[k] = std::abs (lag);
+            wd->lagLeft[k] = lag > 0.0f; // seated right: the left microphone hears it later
+        }
         lastPlayers = np;
         fresh = false;
     }

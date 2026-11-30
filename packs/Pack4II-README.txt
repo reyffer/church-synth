@@ -3,7 +3,8 @@ The 20 sounds of Pack 4 rebuilt on the Section engine: full section, violins,
 violas, cellos, basses, marcato, pizzicato, staccato, tremolo, flautando, an
 ostinato, solo violin and cello, a chamber quartet and worship / cinematic beds.
 Every preset is tagged and has "How it's built" notes. Names end in "II".
-Needs Church Synth v0.6.0 or later (the Section engine).
+Needs Church Synth v0.8.0 or later (v0.8 retuned the strings and these presets
+against sampled string libraries: velocity, bow attack, scrape, width, releases).
 
 INSTALL
 Copy this whole folder into:
@@ -20,13 +21,16 @@ goes through a violin, viola, cello, bass or ensemble body. Vibrato moving the
 harmonics through the body's fixed resonances is the shimmer of real strings.
 
 HOW TO PLAY THEM
-  Mod wheel = Dynamics on every preset (louder, brighter and more vibrato together),
-  the orchestral-library convention. At rest most presets play mezzo-forte; "Full
-  Strings Dynamic II" starts at pianissimo.
+  Velocity = Dynamics on every preset (louder, brighter, more vibrato and a faster
+  bow together; about 3 dB per 10 velocity, like sampled string libraries). The
+  mod wheel swells a held note on top. "Full Strings Dynamic II" is the exception:
+  the wheel does it all, from pianissimo up.
+  Soft notes swell in slowly with a little bow scrape; hard ones speak at once.
+  Notes stop about 0.2 s after you let go: the hall carries the tail.
   Solo Violin II / Solo Cello II: play legato for slurs; aftertouch adds vibrato.
   Macros: 1 Brightness, 2 Space, 3 Vibrato, 4 Attack (or Length / Bite / Air).
 
 AN HONEST NOTE
 Still synthesis, not a sampled orchestra: closer than Pack 4, light on CPU (about
 half of an analog pad for eight notes of six players), and expressive under the
-mod wheel.
+velocity and the mod wheel.

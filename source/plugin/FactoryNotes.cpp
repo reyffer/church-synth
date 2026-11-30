@@ -84,7 +84,7 @@ Why it cuts through: the narrow square adds bright upper harmonics, and the filt
 Try: Macro 3 turns the click up or down.)" },
         { "Section Strings Init", R"(Recipe: the Section engine (Engine 1 type: Section, family Strings). One key is played by six players. Each has their own tuning (Intonation), slow drift, vibrato speed and depth, entry time (Looseness) and seat across the stereo field (Width / Position): the seating diagram on the panel shows where they sit. Their sum goes through the Ensemble body: fixed resonances like the wood of real instruments. Vibrato moving the harmonics through those fixed peaks is the shimmer you hear on long notes.
 
-Dynamics is on the mod wheel (at rest: mezzo-forte). It moves level, brightness and vibrato together, the orchestral-library way.
+Dynamics follows velocity (about 3 dB per 10 velocity, as sampled string libraries) and the mod wheel adds more on top. It moves level, brightness, vibrato and the bow together: soft notes swell in over a third of a second with a little bow scrape at the start, loud ones speak at once. Notes stop about 0.2 s after you let go (measured against sampled sections in v0.8); the hall carries the tail.
 
 Try: Players (Size... for Solo / Chamber / Section / Full), the Body menu (Violin, Viola, Cello, Bass), Attack and Bite for marcato, Vibrato Delay. Macros: Brightness, Space, Vibrato, Attack.)" },
         { "Section Brass Init", R"(Recipe: the Section engine with family Brass: four players through the Trumpet bell. In the Brass family, Dynamics opens each player's tone much faster than it raises the level, and a soft saturator adds upper harmonics, so loud notes bloom bright like real brass. Velocity and the mod wheel both add Dynamics.
@@ -94,7 +94,7 @@ Brass attacks: Attack (soft to sforzando: at the top the level overshoots, then 
 Like real brass (measured against sampled libraries in v0.7): soft notes start slowly and dark, loud ones speak at once; the bell keeps low notes bright; notes stop about 0.1 s after you let go, so the room carries the tail; no vibrato, as sections play straight.
 
 Try: the Body menu (Trumpet, Trombone, Horn, Muted), Players 1 with Play Mode Mono Legato for a solo trumpet (legato notes slur). Macros: Brightness, Space, Vibrato, Scoop.)" },
-        { "Worship Section Strings", R"(Recipe: two Section engines: eight players on the Ensemble body left of centre, six an octave down on the Cello body right of centre. Soft Dynamics (0.4) with the mod wheel bringing them up, a very slow Attack, brightness slightly down, vibrato that only fades in after 0.8 s (so moving chords stay calm), a 2.5 s release and a big hall.
+        { "Worship Section Strings", R"(Recipe: two Section engines: eight players on the Ensemble body left of centre, six an octave down on the Cello body right of centre. Soft Dynamics (0.4 at medium velocity: play harder for more, and the mod wheel brings them up), a slow Attack, brightness slightly down, vibrato that only fades in after 0.8 s (so moving chords stay calm), a 0.4 s release into a big hall.
 
 Use: under the band in worship, hymns and prayer. Push the wheel for the last chorus.)" },
         { "Worship Section Horns", R"(Recipe: six players on the Horn bell (dark and round, like a French horn that faces away from the audience), soft Dynamics (which also makes each note start slowly and keeps the top dark, as soft horns do), Bloom so each note opens up, no vibrato, wide seating and a big hall. The mod wheel swells them.

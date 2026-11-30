@@ -2326,6 +2326,74 @@ static void testSectionEngine()
         CHECK (std::abs (lS - l0) < 0.03f * l0 && std::abs (lB - l0) < 0.1f * l0, "section brass: Bloom leaves the held tone alone");
     }
 
+    // v0.8 strings (docs/STRINGS-ANALYSIS.md).
+    {
+        auto rise3 = [&] (float dyn) {
+            auto s = make (false);
+            auto& sp = s->params.engine[0].sec;
+            sp.dynamics = dyn;
+            sp.attack = 0.35f;
+            sp.looseness = 0.0f;
+            sp.noise = 0.0f;
+            s->noteOn (60, 0.8f);
+            std::vector<float> l, r;
+            renderStereo (*s, 72000, l, r);
+            const std::vector<float> held (l.begin() + 57600, l.end());
+            const float ref = rmsOf (held);
+            for (size_t i = 0; i + 960 < l.size(); i += 96)
+                if (rmsOf (std::vector<float> (l.begin() + (long) i, l.begin() + (long) i + 960)) > ref * 0.708f)
+                    return (float) i / sr;
+            return 1.5f;
+        };
+        const float loud = rise3 (1.0f), soft = rise3 (0.2f);
+        std::printf ("section strings: -3 dB at %.0f ms (ff) / %.0f ms (p)\n", loud * 1000.0f, soft * 1000.0f);
+        CHECK (loud < 0.12f, "section strings: a loud bow still speaks quickly");
+        CHECK (soft > 3.0f * loud && soft < 0.8f, "section strings: soft notes swell in more slowly");
+
+        // Bow scrape: the noise (with noise minus without; the tone is the same) stands out
+        // at the start of the stroke much more than in the sustain.
+        auto noiseToTone = [&] (int from, int len) {
+            std::vector<float> l[2], r[2];
+            for (int k = 0; k < 2; ++k)
+            {
+                auto s = make (false);
+                s->params.engine[0].sec.dynamics = 0.5f;
+                s->params.engine[0].sec.noise = k == 0 ? 0.0f : 0.5f;
+                s->noteOn (60, 0.8f);
+                renderStereo (*s, 48000, l[k], r[k]);
+            }
+            std::vector<float> tone (l[0].begin() + from, l[0].begin() + from + len), nz ((size_t) len);
+            for (int i = 0; i < len; ++i)
+                nz[(size_t) i] = l[1][(size_t) (from + i)] - l[0][(size_t) (from + i)];
+            return rmsOf (nz) / std::max (1.0e-9f, rmsOf (tone));
+        };
+        const float early = noiseToTone (480, 4800), late = noiseToTone (28800, 19200);
+        std::printf ("section strings: noise / tone %.1f dB (first 110 ms) vs %.1f dB (held)\n",
+                     20.0f * std::log10 (early), 20.0f * std::log10 (late));
+        CHECK (early > 3.0f * late, "section strings: the bow scrapes at the start of a note");
+
+        // Width: the far channel hears each player a little later, so above 1 kHz the two
+        // channels are far less alike than panning alone makes them.
+        auto hiCorr = [&] (float width) {
+            auto s = make (false);
+            s->params.engine[0].sec.width = width;
+            s->params.engine[0].sec.noise = 0.0f;
+            s->noteOn (60, 0.8f);
+            std::vector<float> l, r;
+            renderStereo (*s, 24000, l, r);
+            double lr = 0, ll = 0, rr = 0;
+            for (size_t i = 6002; i < l.size(); ++i)
+            {
+                const double a = l[i] - 2.0 * l[i - 1] + l[i - 2], b = r[i] - 2.0 * r[i - 1] + r[i - 2]; // ~ +12 dB / octave
+                lr += a * b; ll += a * a; rr += b * b;
+            }
+            return (float) (lr / std::sqrt (ll * rr + 1e-20));
+        };
+        const float c0 = hiCorr (0.0f), c7 = hiCorr (0.7f);
+        std::printf ("section strings: high-band L/R correlation %.3f (Width 0) / %.3f (Width 0.7)\n", c0, c7);
+        CHECK (c0 > 0.999f && c7 < 0.6f, "section strings: Width spreads the section like a room recording");
+    }
+
     // Seating: several players are spread across the stereo field; Width 0 = mono.
     {
         float corr[2] {};

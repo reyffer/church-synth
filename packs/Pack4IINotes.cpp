@@ -11,7 +11,7 @@ juce::String pack4IINotes (const juce::String& presetName)
 
 What the Section engine does that a synth string can't: each player has their own tuning (Intonation), slow drift, vibrato speed and depth, entry time (Looseness) and seat. That is why the chord sounds like many people, not like one copied oscillator. Then the sum goes through a body: fixed resonances, like the wood of a real instrument. When the vibrato moves the harmonics through those fixed peaks, the tone shimmers.
 
-The mod wheel is Dynamics: louder, brighter and more vibrato together, the orchestral-library way. At rest it plays mezzo-forte.
+Dynamics (louder, brighter, more vibrato and a faster bow together) follow how hard you play, about 3 dB per 10 velocity like sampled string libraries, and the mod wheel swells a held chord on top. Soft notes swell in slowly with more bow scrape at the start; hard ones speak at once. Notes stop about a fifth of a second after you let go: the hall carries the tail.
 
 Try: Macro 1 (Brightness), Macro 3 (Vibrato), Macro 4 (Attack). Compare with "Full Strings" in Pack 4, the oscillator version.)" },
         { "Full Strings Marcato II", R"(Recipe: Full Strings II with Attack near the top (a marcato bow stroke) and lots of Bite: each note starts with a burst of brightness and bow noise, then settles to a lower sustain (the Env Amp decays to 60 %). Velocity adds more bite. Looseness is low so the section attacks together.
@@ -19,7 +19,7 @@ Try: Macro 1 (Brightness), Macro 3 (Vibrato), Macro 4 (Attack). Compare with "Fu
 Lesson: an accent is not just "louder": it is brighter and noisier at the very start, then quieter. Bite does exactly that.
 
 Try: Macro 4 takes the bite back for a softer accent. Play repeated chords at different velocities.)" },
-        { "Full Strings Dynamic II", R"(Recipe: Full Strings II with the mod wheel covering the whole range of Dynamics: wheel down = pianissimo (soft, dark, little vibrato), wheel up = fortissimo (loud, bright, wide vibrato). Velocity is almost off: the wheel does the expression.
+        { "Full Strings Dynamic II", R"(Recipe: Full Strings II with the mod wheel covering the whole range of Dynamics: wheel down = pianissimo (soft, dark, little vibrato, a slow bow), wheel up = fortissimo (loud, bright, wide vibrato). Velocity only nudges it: the wheel does the expression.
 
 How to play it: hold the chord and move the wheel slowly, like a conductor bringing the strings in. A real section changes colour as it gets louder, not only level: here the brightness opens with Dynamics.
 
@@ -33,7 +33,7 @@ Try: Macro 3 for more vibrato. Lower Intonation for a tighter, more professional
 
 Lesson: soft string sounds are mostly about less brightness and more noise, not only less level.
 
-Try: Macro 4 (Air) adds more bow noise. Move the mod wheel for a slightly fuller sound.)" },
+Try: Macro 4 (Air) adds more bow noise. Play harder or move the mod wheel for a slightly fuller sound.)" },
         { "Violins Octaves II", R"(Recipe: two violin sections, the second an octave up (Engine 2 Coarse +12) and a little brighter. Both are seated left, the upper one a little closer to the middle.
 
 Use: melody lines in one hand that sound like the first and second violins doubling in octaves, a classic film-score sound.
@@ -56,7 +56,7 @@ Try: Macro 4 (Length) for longer, ringing notes in a slow ballad.)" },
         { "Pizzicato Section II", R"(Recipe: the full section plucking: violins and cellos, Attack and Bite high, no vibrato, a short decay. Looseness is higher here (0.3): a section of pizzicato players is never exactly together, and that spread is what makes it sound like a group.
 
 Try: set Looseness to 0 on both engines to hear how mechanical it becomes.)" },
-        { "Staccato Section II", R"(Recipe: full section, Attack at the top, Bite 0.6, no vibrato, and a short Env Amp (0.2 s decay, no sustain). Velocity adds Dynamics, so accents are louder and brighter.
+        { "Staccato Section II", R"(Recipe: full section, Attack 0.3 (each note takes about 40 ms to speak, like a sampled staccato, instead of a click), a little Bite, no vibrato, and a short Env Amp (0.4 s decay, no sustain). Velocity sets Dynamics, so ghost notes are much softer and darker than accents.
 
 Try: Macro 4 (Length) between spiccato (very short) and a longer staccato.)" },
         { "Tremolo Build II", R"(Recipe: full section starting almost silent (Dynamics 0.05). Env 2 with a 4-second attack raises Dynamics to the top, so the section grows from nothing to full while you hold the chord. LFO 1 (13 Hz triangle) on Amp Mod is the bow moving quickly back and forth: tremolo. More bow noise than usual.
@@ -74,19 +74,19 @@ How to use: hold a chord and the strings play the rhythm. Change chord on the be
 Try: Macro 4 (Length) for longer notes; change the Seq rate on the Seq page for sixteenths.)" },
         { "Solo Violin II", R"(Recipe: one player (Players 1) on the Violin body, Play Mode Mono Legato with a short glide. When you play legato (the next key before letting go of the last), the Section engine slurs: a quick dip in brightness and level, like a bow change, while the pitch glides.
 
-The vibrato fades in after a third of a second and aftertouch adds more. The mod wheel is Dynamics.
+The vibrato fades in after a third of a second and aftertouch adds more. Velocity sets each note's Dynamics; the mod wheel swells it.
 
 Lesson: a solo instrument needs no Intonation spread and no width; it needs expression: dynamics, vibrato and the slur.)" },
-        { "Solo Cello II", R"(Recipe: one player on the Cello body, Mono Legato with a slightly slower glide, a slower vibrato (cellists vibrate wider and slower) that fades in, aftertouch for more. The mod wheel is Dynamics.
+        { "Solo Cello II", R"(Recipe: one player on the Cello body, Mono Legato with a slightly slower glide, a slower vibrato (cellists vibrate wider and slower) that fades in, aftertouch for more. Velocity sets each note's Dynamics; the mod wheel swells it.
 
 Play it from C2 to G4. Swell into long notes with the wheel.)" },
-        { "Chamber Quartet II", R"(Recipe: a small group instead of a section: two violins on the left, two lower players (Cello body, an octave down) on the right. Fewer players and less Intonation spread make it intimate; more bow noise and body make it close.
+        { "Chamber Quartet II", R"(Recipe: a small group instead of a section: two violins on the left, two lower players (Cello body, an octave down) on the right. Fewer players and less Intonation spread make it intimate; more bow noise and body make it close. The vibrato is slower than a section's (Vibrato Rate 0.15), as chamber players' is.
 
 Lesson: Players is the size of the group. 1 = soloist, 2–3 = chamber, 6–8 = section. The same notes feel completely different.)" },
-        { "Hymn Strings II", R"(Recipe: the full section with a very slow, soft Attack, Dynamics a little below the middle, Brightness slightly down, a long Env Amp release (2.5 s) and a big hall. The vibrato fades in late (0.8 s) so moving hymn chords stay calm.
+        { "Hymn Strings II", R"(Recipe: the full section with a slow, soft Attack (soft notes swell in over about half a second), Dynamics a little below the middle and following velocity, Brightness slightly down, a 0.4 s release into a big hall. The vibrato fades in late (0.8 s) so moving hymn chords stay calm.
 
 Use: hymns, communion, prayer. The mod wheel brings it up for the last verse.)" },
-        { "Epic Low Strings II", R"(Recipe: cellos an octave down and basses two octaves down, eight and six players, starting quietly. Env 2 (2.5 s attack) swells Dynamics up while you hold, and the mod wheel adds more on top.
+        { "Epic Low Strings II", R"(Recipe: cellos an octave down and basses two octaves down, eight and six players, starting quietly (velocity sets how quietly). Env 2 (2.5 s attack) swells Dynamics up while you hold, and the mod wheel adds more on top.
 
 Use: cinematic builds, the bridge of a big worship song. Hold a low fifth and let it grow.
 

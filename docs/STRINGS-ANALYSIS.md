@@ -18,7 +18,7 @@ Church Synth v0.7.0 played the same file (`cs_state_test --render-midi`, 12 dB d
 
 There are no solo strings in this set, so the solo-violin / solo-cello weakness reported after v0.6 is not measured yet.
 
-**Status: analysis done; plan below waiting for the go-ahead.**
+**Status: plan approved and built in v0.8.0; results at the end.**
 
 ## Measurements
 "Velocity libraries" = the 10 Logic and Studio Strings sounds. "Ours" = all 12 presets, or the five single-engine ones where layered octaves would distort the measure (Section Strings Init, Violins Ensemble II, Violas Section II, Cellos Section II, Chamber Quartet II).
@@ -52,7 +52,7 @@ There are no solo strings in this set, so the solo-violin / solo-cello weakness 
 5. **Our releases are 4–5× longer:** −20 dB 350–635 ms after the key goes up, against 92–159 ms (Pocket Strings: 306–514 ms). The presets' 0.8–2.5 s releases do it, as with brass.
 6. **Already right:** the tone (every band inside the library range), the vibrato (depth, rate and fade-in), the brightness change at the start, the held bow-noise amount. Staccato Section II starts a little too sharply (18 ms; Pocket short 60 ms); Pizzicato is close (24 vs 14 ms).
 
-## Plan (proposed, strings only — brass stays bit for bit as in v0.7)
+## Plan (approved, strings only — brass stays bit for bit as in v0.7)
 Engine, in the strings branch of the Section engine:
 1. **Bow attack follows Dynamics:** soft notes start slower. Like the brass, a two-stage onset: the bow speaks quickly to about −10 dB, then the tone swells for 0.2–0.6 s (longer when soft). Attack still sets the overall speed (marcato stays possible).
 2. **Bow noise at the start:** a short scrape at the start of each note, 6–8 dB above the held noise, more when soft, fading in ~120 ms.
@@ -66,3 +66,32 @@ Presets (Section Strings Init, Worship Section Strings, Pack 4 II):
 Then: re-render the same MIDI, re-measure against the table above, bench gate, Pack 4 II re-exported, A/B renders.
 
 **Still to get (Reyffer):** solo violin and solo cello renders (the original complaint), ideally of the same MIDI plus a slow legato line.
+
+## Results (v0.8.0)
+Same MIDI file, same presets, rendered dry with v0.7.0 and v0.8.0 (`tools/strings_analysis/run_ours.sh`). Attack and noise rows use the single-engine presets (noise: four of them; the chamber quartet's octave-down engine sits off the measured harmonics); the rest use all twelve.
+
+| | Velocity libraries | v0.7.0 | v0.8.0 |
+|---|---|---|---|
+| mf chord: to −10 dB of held (ms) | 19 … 161 (median 86) | 7 … 31 (median 23) | 51 … 111 (median 61) |
+| mf chord: to −3 dB of held (ms) | 145 … 601 (median 295) | 55 … 165 (median 95) | 145 … 479 (median 185) |
+| pp chord: to −10 dB / −3 dB (ms, medians) | 149 / 451 | 79 / 145 | 157 / 565 |
+| pp vs mf chord level (dB) | −12 … −21 | −1 … +1.5 | −10 … −15 |
+| Short notes: ghost vs accent (dB) | −14 … −28 | −2 … −9 | −11 … −23 (median −20) |
+| Short notes: level per 10 velocity (dB) | 2.1 … 4.5 | 0.3 … 1.6 | 1.5 … 3.4 |
+| Bow noise share, first 120 ms: mf / pp (dB) | −12 … −18 / −6 … −13 | −22 … −24 / −22 … −23 | −20 … −22 / −11 … −13 |
+| Bow noise share, held (dB) | −21 … −28 | −25 … −26 | −25 … −27 |
+| Release: to −20 dB (ms) | 92 … 159 | 352 … 635 | 124 … 141 (Hymn / Worship 270) |
+| Side / mid 100–400 / 400–2500 / 2500–10k Hz (dB), dry | −2.0 … −4.6 / −0.3 … −3.0 / −1.1 … +1.4 | −7.5 … −11 / −7.6 … −13 / −7.5 … −13 | −5.2 … −7.6 / −1.6 … +1.5 / −1.2 … +0.1 |
+| Same, with the presets' hall | | −4.9 … −7.6 / −4.6 … −7.9 / −5.1 … −8.2 | −3.6 … −5.9 / −1.2 … +1.5 / −1.1 … +0.4 |
+| Staccato Section II onset to −3 dB of peak (ms) | 54 … 120 (Pocket short 60) | 18 | 40 |
+| Chamber Quartet II vibrato rate (Hz) | 4.1 … 7.2 | 7.9 | 6.3 |
+
+Notes:
+- **Attack:** inside the library range now; our medians sit on the quick side (185 vs 295 ms at mf) so the strings still answer a player. Lower Attack (Macro 4) for a slower bow.
+- **Scrape:** at pp as the libraries; at mf 1–2 dB under their range. More made the scrape a click on loud and short notes (it became the loudest part of the note), so the scrape now lasts only while the bow is catching (short on hard strokes).
+- **Width:** the mid and high bands match; the lowest band is still 1–3 dB narrower dry, inside the range with the hall. In mono the upper mids drop ~2.5 dB against the stereo average (the channels are now largely uncorrelated, as in the libraries); lower Width for a mono PA.
+- **Release:** sections now stop like the libraries; Hymn / Worship pads keep 0.4 s, between the libraries and Pocket Strings (306–514 ms).
+- **Brass:** bit for bit as v0.7.0 (22 renders of Pack 5 II and the factory brass on the stab, pad and solo files).
+- **Cost:** strings 8 notes ≈ +15–20 % (the delay lines); every other bench case within noise.
+- **Still to do:** solo violin / cello against solo references.
+
