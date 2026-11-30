@@ -657,6 +657,96 @@ static int renderPack (const juce::File& packDir, const juce::File& wavDir, cons
     return 0;
 }
 
+// --render-midi <file.mid> <wavdir> <seconds> <preset>...: plays a MIDI file (notes and CCs,
+// sample-accurate) through each preset, 12 dB down, and writes "<preset>.wav" (48 kHz, 24-bit). A preset is
+// a factory preset name or a .csp file. Used to compare against reference renders of the same
+// MIDI (tools/brass_analysis, STRINGS-ANALYSIS.md).
+static int renderMidi (const juce::File& midiFile, const juce::File& wavDir, double seconds, const juce::StringArray& presets)
+{
+    juce::MidiFile mf;
+    {
+        juce::FileInputStream in (midiFile);
+        if (! in.openedOk() || ! mf.readFrom (in))
+        {
+            std::printf ("FAIL: can't read %s\n", midiFile.getFullPathName().toRawUTF8());
+            return 1;
+        }
+    }
+    mf.convertTimestampTicksToSeconds();
+    juce::MidiMessageSequence seq;
+    for (int t = 0; t < mf.getNumTracks(); ++t)
+        seq.addSequence (*mf.getTrack (t), 0.0);
+    seq.updateMatchedPairs();
+    wavDir.createDirectory();
+    for (const auto& name : presets)
+    {
+        auto pPtr = std::make_unique<ChurchSynthProcessor>();
+        auto& p = *pPtr;
+        bool loaded = false;
+        if (name.endsWithIgnoreCase (PresetManager::kExtension))
+        {
+            PresetInfo info;
+            info.factory = false;
+            info.file = juce::File (name);
+            info.name = info.file.getFileNameWithoutExtension();
+            loaded = p.presets().load (info);
+        }
+        else
+            for (const auto& pi : p.presets().all())
+                if (pi.factory && pi.name == name)
+                    loaded = p.presets().load (pi);
+        if (! loaded)
+        {
+            std::printf ("FAIL: can't load preset %s\n", name.toRawUTF8());
+            return 1;
+        }
+        // 12 dB down (as --level-report) so the output limiter doesn't shape the attacks.
+        {
+            const float mv = p.apvts.getRawParameterValue ("master_vol")->load();
+            p.apvts.getParameter ("master_vol")->setValueNotifyingHost (mv * 0.25f);
+        }
+        p.syncEffects();
+        p.prepareToPlay (48000.0, 512);
+        juce::AudioBuffer<float> out (2, (int) (48000.0 * seconds));
+        juce::AudioBuffer<float> buf (2, 512);
+        int next = 0;
+        for (int pos = 0; pos < out.getNumSamples(); pos += 512)
+        {
+            juce::MidiBuffer midi;
+            const double t1 = (pos + 512) / 48000.0;
+            while (next < seq.getNumEvents() && seq.getEventPointer (next)->message.getTimeStamp() < t1)
+            {
+                const auto& m = seq.getEventPointer (next)->message;
+                if (m.isNoteOnOrOff() || m.isController() || m.isPitchWheel() || m.isAftertouch() || m.isChannelPressure())
+                    midi.addEvent (m, juce::jlimit (0, 511, (int) (m.getTimeStamp() * 48000.0) - pos));
+                ++next;
+            }
+            buf.clear();
+            p.processBlock (buf, midi);
+            const int n = juce::jmin (512, out.getNumSamples() - pos);
+            for (int ch = 0; ch < 2; ++ch)
+                out.copyFrom (ch, pos, buf, ch, 0, n);
+        }
+        const auto f = wavDir.getChildFile (juce::File::createLegalFileName (juce::File (name).getFileNameWithoutExtension()) + ".wav");
+        f.deleteFile();
+        if (auto os = std::unique_ptr<juce::OutputStream> (f.createOutputStream()))
+        {
+            juce::WavAudioFormat wav;
+            JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
+            auto w = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (os.get(), 48000.0, 2, 24, {}, 0));
+            JUCE_END_IGNORE_DEPRECATION_WARNINGS
+            if (w != nullptr)
+            {
+                os.release();
+                w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
+            }
+        }
+        std::printf ("%s: peak %.1f dBFS\n", f.getFileName().toRawUTF8(),
+                     20.0 * std::log10 (juce::jmax (out.getMagnitude (0, 0, out.getNumSamples()), out.getMagnitude (1, 0, out.getNumSamples())) + 1.0e-9f));
+    }
+    return 0;
+}
+
 // --stress-threads [seconds]: like pluginval's "Parameter thread safety" test, but
 // longer and meaner: the audio thread plays notes while other threads set random
 // parameters (including FX types), read and write the state, and load presets.
@@ -852,6 +942,13 @@ int main (int argc, char** argv)
     if (argc > 3 && juce::String (argv[1]) == "--render-pack")
         return renderPack (juce::File (argv[2]), juce::File (argv[3]), argc > 4 ? juce::String (argv[4]) : juce::String(),
                            argc > 5 && juce::String (argv[5]) == "sweep");
+    if (argc > 5 && juce::String (argv[1]) == "--render-midi")
+    {
+        juce::StringArray names;
+        for (int i = 5; i < argc; ++i)
+            names.add (argv[i]);
+        return renderMidi (juce::File (argv[2]), juce::File (argv[3]), juce::String (argv[4]).getDoubleValue(), names);
+    }
     if (argc > 2 && juce::String (argv[1]) == "--export-pack")
         return exportPacks (juce::File (argv[2]), argc > 3 ? juce::String (argv[3]) : juce::String());
 
