@@ -573,6 +573,13 @@ std::vector<ParamDef> build()
     addOrgan (b, 1);
     addSection (b, 0);
     addSection (b, 1);
+    // v0.7 (brass analysis): appended after everything else; 0 = the v0.6 sound.
+    for (size_t e = 0; e < 2; ++e)
+    {
+        b.group = "Engine " + juce::String ((int) e + 1) + " Section";
+        b.flt ("e" + juce::String ((int) e + 1) + "_sec_bloom", "Eng" + juce::String ((int) e + 1) + " Section Bloom", -1, 1, 0,
+               [e] (SynthParams& s, float v) { s.engine[e].sec.bloom = v; });
+    }
 
     return b.defs;
 }

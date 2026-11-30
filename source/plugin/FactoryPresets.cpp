@@ -362,13 +362,16 @@ const std::vector<FactoryPreset>& factoryPresets()
           } },
         { "Section Brass Init", "Strings/Brass", "Starting point for brass on the Section engine: four players through a trumpet bell. Velocity and mod wheel = dynamics.",
           [] (B& b) {
-              b.set ("master_vol", 0.43f); // level-matched across the factory set
+              b.set ("master_vol", 0.75f); // level-matched across the factory set
               ensemble (b, 0, SectionBrass, SectionBodyTrumpet, 4);
-              sec (b, 0, "dyn", 0.5f);
-              b.route ("Velocity", "e1_sec_dyn", 0.35f).route ("Mod Wheel", "e1_sec_dyn", 0.35f);
-              sec (b, 0, "attack", 0.7f);
-              sec (b, 0, "vib_depth", 0.2f);
-              env (b, "env1", 0.003f, 1.0f, 1.0f, 0.3f);
+              sec (b, 0, "dyn", 0.2f);
+              b.route ("Velocity", "e1_sec_dyn", 0.7f).route ("Mod Wheel", "e1_sec_dyn", 0.35f);
+              sec (b, 0, "attack", 0.95f);
+              sec (b, 0, "loose", 0.2f);
+              sec (b, 0, "bright", 0.42f);
+              sec (b, 0, "vib_depth", 0.0f);
+              sec (b, 0, "bloom", -0.4f);
+              env (b, "env1", 0.003f, 1.0f, 1.0f, 0.1f);
               b.set ("amp_velo", 0.2f);
               room (b, 0.2f);
               macros (b, "Brightness", "Space", "Vibrato", "Scoop");
@@ -401,16 +404,17 @@ const std::vector<FactoryPreset>& factoryPresets()
           } },
         { "Worship Section Horns", "Strings/Brass", "A soft bed of French horns under worship: dark, round and wide. Wheel swells them.",
           [] (B& b) {
-              b.set ("master_vol", 0.95f); // level-matched across the factory set
-              ensemble (b, 0, SectionBrass, SectionBodyHorn, 6, 0.8f);
-              wheelDynamics (b, 0, 0.25f, 0.45f);
-              b.route ("Velocity", "e1_sec_dyn", 0.15f);
-              sec (b, 0, "attack", 0.1f);
-              sec (b, 0, "bright", 0.3f);
+              b.set ("master_vol", 1.0f); // level-matched across the factory set
+              ensemble (b, 0, SectionBrass, SectionBodyHorn, 6, 0.88f);
+              wheelDynamics (b, 0, 0.15f, 0.45f);
+              b.route ("Velocity", "e1_sec_dyn", 0.5f);
+              sec (b, 0, "attack", 0.9f);
+              sec (b, 0, "bright", 0.55f);
               sec (b, 0, "noise", 0.2f);
-              sec (b, 0, "vib_depth", 0.1f);
+              sec (b, 0, "vib_depth", 0.0f);
+              sec (b, 0, "bloom", 0.3f);
               sec (b, 0, "width", 0.8f);
-              env (b, "env1", 0.005f, 1.0f, 1.0f, 1.2f);
+              env (b, "env1", 0.005f, 1.0f, 1.0f, 0.3f);
               b.set ("amp_velo", 0.1f);
               hall (b, 0.4f, 0.85f, 0.75f);
               macros (b, "Brightness", "Space", "Vibrato", "Attack");

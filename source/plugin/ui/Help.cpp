@@ -50,6 +50,8 @@ const std::vector<std::pair<std::regex, const char*>>& rules()
             { "e[12]_sec_vib_delay", "how long after the note starts the vibrato fades in (0 = at once)" },
             { "e[12]_sec_attack", "strings: soft bow to marcato. Brass: soft to sforzando (at the top it overshoots, then drops back)" },
             { "e[12]_sec_bite", "strings: Bite, the bow digging in (a burst of brightness and noise at the start). Brass: Blat, a short bright burst on loud attacks" },
+            { "e[12]_sec_bloom", "how the tone changes in the first quarter second of a note. Left: it starts brighter and settles (trumpets, pop horns, "
+                                 "staccato). Right: it starts darker and opens up (loud trombones and horns, the brassy build). Centre: off" },
             { "e[12]_sec_scoop", "brass only: the pitch starts up to 3 semitones below and rises into the note (30 to 80 ms)" },
             { "e[12]_sec_body_mix", "how much of the sound passes through the body / bell resonances (0 = just the players)" },
             { "e[12]_sec_body", "the instrument body (Violin, Viola, Cello, Bass, Ensemble) or bell (Trumpet, Trombone, Horn, Muted). Its fixed resonances make vibrato shimmer, like real instruments" },

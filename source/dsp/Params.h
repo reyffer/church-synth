@@ -183,6 +183,7 @@ struct SectionParams
     float scoop = 0.3f;       // brass only
     int body = SectionBodyEnsemble;
     float bodyMix = 0.7f;
+    float bloom = 0.0f;       // -1..1 (v0.7): brightness over the first ~250 ms; < 0 settles darker, > 0 builds; 0 = off
 };
 
 struct EngineParams

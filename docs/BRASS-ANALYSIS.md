@@ -5,7 +5,7 @@
 - **Pads** — `brass_pad.mid`: three soft held chords (C3–G4, velocities 35–72, 5.3 s + 2.7 s + 2.7 s). Full Brass, Brass Ensemble, Studio Horns, Trumpets, Trombones, French Horns.
 - **Solos** — `brass_solo.mid`: a broken-chord line, velocities 41–104, notes overlapping (and the sustain pedal). Two solo trumpets and a solo trombone; all three play it as a mono legato line (22–23 of 24 notes joined to the previous one).
 
-Church Synth v0.6.3 played the same three files (`cs_state_test --render-midi`, 12 dB down so the limiter stays out) through the factory Section brass presets and Pack 5 II. Scripts: `tools/brass_analysis` (`brassmeasure.py` stabs, `padmeasure.py` pads, `solomeasure.py` solos, `velbright.py` / `keybright.py` brightness vs velocity / pitch, two chart scripts). Charts: `brass-note-shape.png` (stabs), `brass-pads-solos.png`. **Status: analysis done; plan below waiting for the go-ahead.**
+Church Synth v0.6.3 played the same three files (`cs_state_test --render-midi`, 12 dB down so the limiter stays out) through the factory Section brass presets and Pack 5 II. Scripts: `tools/brass_analysis` (`brassmeasure.py` stabs, `padmeasure.py` pads, `solomeasure.py` solos, `velbright.py` / `keybright.py` brightness vs velocity / pitch, two chart scripts). Charts: `brass-note-shape.png` (stabs), `brass-pads-solos.png`. **Status: built in v0.7.0 (approved 2026-11-30) — see Results at the end.**
 
 ## 1. Stabs (loud, short chords)
 Medians over the chords. Bands relative to the 500 Hz–1 kHz average of the held notes. Pitch = the E5 in the C chords, relative to where it settles.
@@ -102,3 +102,27 @@ Presets (Section Brass Init, Worship Section Horns, all of Pack 5 II):
 Then: re-render all three MIDI files, re-measure against the tables above, bench gate (the extra filter stage costs a little per player), Pack 5 II re-exported, A/B in MainStage.
 
 **Effect on existing sounds:** 1–4 change every saved brass sound (brighter low notes, slower soft attacks, darker soft top, deeper slurs). 5 doesn't (0 = off). Strings, organ and everything else: no change.
+
+## Results (v0.7.0, built 2026-11-30)
+Same three MIDI files, same scripts (`tools/brass_analysis`; pads rendered with `CS_RENDER_DRY=1` so the presets' reverb doesn't count as attack). Charts: `brass-note-shape-v0.7.png`, `brass-pads-solos-v0.7.png`.
+
+| | Libraries | v0.6.3 | v0.7.0 |
+|---|---|---|---|
+| Stabs: release, time to −20 dB (ms) | 34 … 84 | 149 … 473 | 38 … 83 (Brass Blast 172, French Horns 141: their hall) |
+| Stabs: trumpets to −3 dB (ms) | 27 … 41 | 5 … 28 | 33 … 41 (Sharp / Blast 25–27) |
+| Stabs: trombones / horns to −3 dB (ms) | 80 | (Horn Section II: 14) | 53 / 61 |
+| Stabs: level at key up vs peak (dB) | −5 … −1.5 | −1 … −34 | −1.3 … −2.7 |
+| Staccato: held level vs peak (dB) | 15 … 18 | 33 … 37 (a decay) | 15.3 … 16 |
+| Trumpets: brightness over the note | −12 … −22 % | −3 … −8 % | −10 … −15 % |
+| Trombones: brightness 0–30 → 250–450 ms (Hz) | 740 → 1891 | flat | 779 → 1438 |
+| Pads: trumpets to −10 / −3 dB (ms) | 43 / 251 (orchestral trumpets) | 9 / 31 | 23 / 155 (Init 29 / 157) |
+| Pads: trombones / horns to −3 dB (ms) | 313 / 409 | 93 / 1333 | 315 / 315 |
+| Pads: 4 kHz / 6 kHz vs 250–500 Hz (dB), trumpets | −38 / −52 (Studio Horns −27 / −39) | −23 / −30 | −25 / −37 |
+| Pads: pitch wobble (cents) | 1.8 … 8 at 2–4 Hz | 3 … 7 at 3–7 Hz (vibrato) | 1.2 … 3.3 |
+| Solo: legato level dip (dB) | −15 … −20 | −3 … −4 | −14 … −17 |
+| Solo trumpet: brightness low / high notes (Hz) | 989 … 1511 / 1371 … 1806 | 437 / 788 | 872 / 1224 |
+| Solo trumpet: brightness per octave of pitch | 0.38 … 0.58 | 0.87 | 0.46 |
+
+- **Not done / still different:** soft pads keep 2–3 dB more above 4 kHz than the brightest library (Studio Horns) and 13–35 dB more than the orchestral ones; closing it further would darken the solo and the stabs that now match. Loud trombones reach ×1.85 of their starting brightness (libraries ×2.5) and stay 9–10 dB below the library trombones at 3–4 kHz. Solo vibrato measures ≈0 on the 1 s notes (ours fades in after Vibrato Delay 0.5 s; the libraries' ≈2.4 cents). The Studio Section body wasn't needed: after the bell shelf the pop / R&B stabs sit inside the Studio Horns' 2–6 kHz range (8 kHz 2 dB above it).
+- **Strings:** 43 renders (factory + Pack 4 II on the pad and solo MIDI) identical to v0.6.3, sample for sample.
+- **Cost:** brass +15 % (8 notes ≈ 110 µs per 128-sample block in the x86 container), strings and every other bench case within noise.

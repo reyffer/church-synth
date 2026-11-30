@@ -3,7 +3,8 @@ The 20 sounds of Pack 5 rebuilt on the Section engine's Brass family: R&B and so
 brass, stabs, swells, the fall, sforzando-crescendo, staccato, a full blast,
 trumpet / trombone / horn sections, French horns, solo, muted trumpet and flugelhorn.
 Every preset is tagged and has "How it's built" notes. Names end in "II".
-Needs Church Synth v0.6.0 or later (the Section engine).
+Needs Church Synth v0.7.0 or later (retuned against sampled brass in v0.7; on v0.6
+the presets load but sound different).
 
 INSTALL
 Copy this whole folder into:
@@ -19,8 +20,16 @@ adds more): the bloom of real brass, instead of a synth filter sweep. Attacks:
 Attack (soft to sforzando), Blat (a bright burst on loud notes) and Scoop (each note
 starts below and rises into pitch). Bells: Trumpet, Trombone, Horn and Muted.
 
+v0.7 (measured against sampled brass libraries): soft notes start slowly and darker,
+loud ones speak at once; low notes keep their brightness (the bell sets it, not the
+note); notes stop within 50-120 ms of letting go and the room carries the tail;
+slurs dip like a real player's; sections play without vibrato; Bloom makes trumpets
+settle and trombones / horns open up; Funk Brass Hits and Staccato Brass are real
+staccatos.
+
 HOW TO PLAY THEM
   Velocity and the mod wheel both add Dynamics: play harder for brighter brass,
   push the wheel to swell a held chord (stabs and hits use velocity only).
+  Stabs hold while the key is down: play them short for short stabs.
   Solo Trumpet II / Muted Trumpet II / Flugelhorn II: legato slurs, aftertouch vibrato.
   Macros: 1 Brightness, 2 Space, 3 Vibrato, 4 a character control (Scoop, Blat, Length...).

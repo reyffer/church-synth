@@ -2257,6 +2257,75 @@ static void testSectionEngine()
     CHECK (bright[1][1] / bright[1][0] > bright[0][1] / bright[0][0], "section: brass brightens faster than strings");
     CHECK (bright[1][1] > bright[0][1] && bright[1][0] < bright[0][0], "section: brass is darker than strings when soft, brighter when loud");
 
+    // v0.7 brass (docs/BRASS-ANALYSIS.md).
+    {
+        // Time for the level (20 ms RMS) to come within 3 dB of its value at 0.8-1 s.
+        auto rise3 = [&] (float dyn) {
+            auto s = make (true);
+            auto& sp = s->params.engine[0].sec;
+            sp.dynamics = dyn;
+            sp.attack = 0.9f;
+            sp.looseness = 0.0f;
+            sp.noise = 0.0f;
+            s->noteOn (60, 0.8f);
+            std::vector<float> l, r;
+            renderStereo (*s, 48000, l, r);
+            const std::vector<float> held (l.begin() + 38400, l.end());
+            const float ref = rmsOf (held);
+            for (size_t i = 0; i + 960 < l.size(); i += 96)
+                if (rmsOf (std::vector<float> (l.begin() + (long) i, l.begin() + (long) i + 960)) > ref * 0.708f)
+                    return (float) i / sr;
+            return 1.0f;
+        };
+        const float loud = rise3 (0.9f), soft = rise3 (0.4f);
+        std::printf ("section brass: -3 dB at %.0f ms (loud) / %.0f ms (soft)\n", loud * 1000.0f, soft * 1000.0f);
+        CHECK (loud < 0.06f, "section brass: a loud attack is quick");
+        CHECK (soft > 3.0f * loud, "section brass: soft notes start much more slowly");
+
+        // The bell, not the note, sets the brightness: low notes keep their upper harmonics.
+        float cLow = 0.0f, cHigh = 0.0f;
+        for (int k = 0; k < 2; ++k)
+        {
+            auto s = make (true);
+            s->params.engine[0].sec.dynamics = 0.6f;
+            s->params.engine[0].sec.noise = 0.0f;
+            s->noteOn (k == 0 ? 48 : 72, 0.8f);
+            std::vector<float> l, r;
+            renderStereo (*s, 24000, l, r);
+            (k == 0 ? cLow : cHigh) = centroid (std::vector<float> (l.begin() + 12000, l.end()), sr);
+        }
+        const float slope = std::log2 (cHigh / cLow) / 2.0f;
+        std::printf ("section brass: centroid C3 %.0f Hz, C5 %.0f Hz (%.2f octave per octave)\n", cLow, cHigh, slope);
+        CHECK (slope > 0.1f && slope < 0.65f, "section brass: brightness follows the note only partly (the bell)");
+
+        // Bloom: < 0 starts brighter and settles, > 0 starts darker and builds; held tone unchanged.
+        // Brightness here = energy of the first difference over energy (a high-frequency share), first
+        // 85 ms vs 0.5-1 s; robust against the saturator, which squashes very narrow pulses.
+        auto hf = [] (const float* x, int n) {
+            double e = 0.0, d = 0.0;
+            for (int i = 1; i < n; ++i) { e += (double) x[i] * x[i]; d += (double) (x[i] - x[i - 1]) * (x[i] - x[i - 1]); }
+            return (float) std::sqrt (d / (e + 1e-20));
+        };
+        auto bloomBright = [&] (float bloom, float& early, float& late) {
+            auto s = make (true);
+            s->params.engine[0].sec.dynamics = 0.7f;
+            s->params.engine[0].sec.noise = 0.0f;
+            s->params.engine[0].sec.bloom = bloom;
+            s->noteOn (60, 0.8f);
+            std::vector<float> l, r;
+            renderStereo (*s, 48000, l, r);
+            early = hf (l.data() + 240, 4096);
+            late = hf (l.data() + 24000, 24000);
+        };
+        float e0, l0, eS, lS, eB, lB;
+        bloomBright (0.0f, e0, l0);
+        bloomBright (-1.0f, eS, lS);
+        bloomBright (1.0f, eB, lB);
+        std::printf ("section brass bloom (HF share): off %.3f/%.3f, settle %.3f/%.3f, build %.3f/%.3f (early/late)\n", e0, l0, eS, lS, eB, lB);
+        CHECK (eS > e0 * 1.03f && eB < e0 * 0.5f, "section brass: Bloom changes the start of the note");
+        CHECK (std::abs (lS - l0) < 0.03f * l0 && std::abs (lB - l0) < 0.1f * l0, "section brass: Bloom leaves the held tone alone");
+    }
+
     // Seating: several players are spread across the stereo field; Width 0 = mono.
     {
         float corr[2] {};

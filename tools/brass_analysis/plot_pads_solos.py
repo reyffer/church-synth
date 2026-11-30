@@ -53,5 +53,5 @@ ax.legend(fontsize=8, frameon=False, loc='upper left', ncol=2)
 for a in axs:
     a.grid(alpha=0.25)
     for s in ('top', 'right'): a.spines[s].set_visible(False)
-fig.suptitle('Soft brass and solo brass: libraries (solid) vs Church Synth v0.6.3 (dashed), same MIDI', fontsize=12, x=0.01, ha='left')
+fig.suptitle('Soft brass and solo brass: libraries (solid) vs Church Synth (dashed), same MIDI', fontsize=12, x=0.01, ha='left')
 fig.tight_layout(); fig.savefig(sys.argv[6] if len(sys.argv) > 6 else 'brass-pads-solos.png')

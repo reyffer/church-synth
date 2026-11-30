@@ -705,6 +705,9 @@ static int renderMidi (const juce::File& midiFile, const juce::File& wavDir, dou
             const float mv = p.apvts.getRawParameterValue ("master_vol")->load();
             p.apvts.getParameter ("master_vol")->setValueNotifyingHost (mv * 0.25f);
         }
+        // CS_RENDER_DRY=1: effects off, to measure the instrument without its reverb.
+        if (const char* dry = std::getenv ("CS_RENDER_DRY"); dry != nullptr && dry[0] == '1')
+            p.apvts.getParameter ("fx_on")->setValueNotifyingHost (0.0f);
         p.syncEffects();
         p.prepareToPlay (48000.0, 512);
         juce::AudioBuffer<float> out (2, (int) (48000.0 * seconds));

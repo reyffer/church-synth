@@ -96,6 +96,7 @@ std::vector<ModDest> build()
         add (sc + "attack", sn + "Attack", 0, 1, false, [e] (SynthParams& s) -> float& { return s.engine[e].sec.attack; });
         add (sc + "bite", sn + "Bite / Blat", 0, 1, false, [e] (SynthParams& s) -> float& { return s.engine[e].sec.bite; });
         add (sc + "scoop", sn + "Scoop", 0, 1, false, [e] (SynthParams& s) -> float& { return s.engine[e].sec.scoop; });
+        add (sc + "bloom", sn + "Bloom", -1, 1, false, [e] (SynthParams& s) -> float& { return s.engine[e].sec.bloom; });
         add (sc + "pos", sn + "Position", -1, 1, false, [e] (SynthParams& s) -> float& { return s.engine[e].sec.position; });
     }
 

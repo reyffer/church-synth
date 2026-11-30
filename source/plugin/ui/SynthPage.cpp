@@ -639,6 +639,10 @@ public:
         knob (s + "attack", "Attack", { 538, 26, 58, 68 });
         biteKnob = &knob (s + "bite", "Bite", { 596, 26, 58, 68 });
         scoopKnob = &knob (s + "scoop", "Scoop", { 654, 26, 58, 68 });
+        knob (s + "bloom", "Bloom", { 712, 26, 58, 68 }).setFormatter ([] (float v) {
+            const int pc = (int) std::lround (std::abs (v) * 100.0f);
+            return pc == 0 ? juce::String ("off") : (v < 0.0f ? "settle " : "build ") + juce::String (pc) + " %";
+        });
         add<SoundLed> ({ 542, 107, 14, 14 }, ctx, meterBase + 1, "the body / bell resonance");
         title ({ 560, 106, 120, 16 }, "Body");
         pill (s + "body", { 542, 130, 110, 18 }).setTooltip ("Instrument body or bell: fixed resonances, like the wood of a violin or the bell of a horn");

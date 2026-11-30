@@ -22,7 +22,12 @@
 //    bodies, 8 for the bells) plus some direct signal, normalised to unity overall.
 //    Vibrato moves each harmonic through these fixed peaks: the shimmer of real
 //    strings and the bloom of brass. Stereo (one bank per side) so the seating stays.
-//  - Legato (Mono Legato voicing): the slur dips brightness and level briefly.
+//  - Legato (Mono Legato voicing): the slur dips brightness and level briefly (brass: a deep
+//    ~15 dB dip for ~40 ms, like the libraries' slurred joins).
+//  - Brass since v0.7 (docs/BRASS-ANALYSIS.md): the brightness follows the bell, not the note
+//    (0.4 octave per octave around C5); the attack slows down when soft (up to ~8x); a second
+//    12 dB stage closes the top when soft; Bloom moves the timbre over the first ~250 ms
+//    (settle darker / build brighter). Strings are unchanged.
 //
 // No unison (the players replace it). A hard cap of 64 player oscillators per
 // instance: players per note = min(Players, 64 / max voices).
@@ -124,10 +129,12 @@ private:
         // Bells: a broad formant that moves down from trumpet to horn; the mute is nasal.
         set8 (SectionBodyTrumpet, { { 180, -8, 1.0f }, { 400, -3, 1.5f }, { 800, 1, 2 }, { 1300, 5, 2.5f },
                                     { 1900, 3, 3 }, { 2800, 1, 3 }, { 4000, -2, 3 }, { 6000, -7, 2 } }, 0.2f);
+        // (v0.7: the upper peaks lifted 3-5 dB: loud sampled trombones are much brassier at 2-4 kHz.)
         set8 (SectionBodyTrombone, { { 120, -3, 1.2f }, { 300, 1, 1.5f }, { 550, 4, 2 }, { 900, 3, 2.5f },
-                                     { 1400, 0, 3 }, { 2200, -2, 3 }, { 3300, -5, 3 }, { 5000, -10, 2 } }, 0.25f);
-        set8 (SectionBodyHorn, { { 100, -2, 1.2f }, { 250, 2, 1.5f }, { 420, 5, 2 }, { 700, 2, 2.5f },
-                                 { 1100, -2, 3 }, { 1700, -6, 3 }, { 2600, -10, 3 }, { 4000, -15, 2 } }, 0.2f);
+                                     { 1400, 2, 3 }, { 2200, 2, 3 }, { 3300, -1, 3 }, { 5000, -6, 2 } }, 0.25f);
+        // (v0.7: 700 Hz and 1.1 kHz lifted 1-3 dB: sampled horns are less hollow above the 420 Hz peak.)
+        set8 (SectionBodyHorn, { { 100, -2, 1.2f }, { 250, 2, 1.5f }, { 420, 5, 2 }, { 700, 3, 2.5f },
+                                 { 1100, 1, 3 }, { 1700, -6, 3 }, { 2600, -10, 3 }, { 4000, -15, 2 } }, 0.2f);
         set8 (SectionBodyMuted, { { 200, -14, 1.0f }, { 500, -8, 2 }, { 1000, -2, 3 }, { 1700, 8, 6 },
                                   { 2300, 3, 5 }, { 3200, -1, 4 }, { 4500, -5, 3 }, { 7000, -10, 2 } }, 0.05f);
         for (auto& b : s)
@@ -184,8 +191,10 @@ public:
                 st = {};
         nsv = {};
         dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.0f;
+        bellLp[0] = bellLp[1] = 0.0f;
         dynSm = -1.0f;
         slurEnv = 0.0f;
+        slurT = -1.0f;
         restrike();
     }
 
@@ -197,7 +206,11 @@ public:
     }
 
     // Legato note change (Mono Legato): the slur.
-    void slur() noexcept { slurEnv = 1.0f; }
+    void slur() noexcept
+    {
+        slurEnv = 1.0f;
+        slurT = 0.0f;
+    }
 
     // Renders n samples (n <= kBlock) and ADDS them to outL/outR. modOut gets the mono
     // output before the engine Volume. meter (optional): [0] players, [1] body, [3] noise.
@@ -232,34 +245,73 @@ public:
         const float bite = std::clamp (sp.bite, 0.0f, 1.0f);
         attackEnv *= std::exp (-dt / (brass ? 0.04f : 0.05f));
         slurEnv *= std::exp (-dt / 0.045f);
+        // Brass slur: a deep, short dip (8 ms down, then back with tau 40 ms), measured on
+        // sampled solo trumpets / trombone (-15 .. -20 dB at the join, -3 dB again after ~50 ms).
+        float slurB = 0.0f;
+        if (brass && slurT >= 0.0f)
+        {
+            slurB = slurT < 0.008f ? slurT / 0.008f : std::exp (-(slurT - 0.008f) / 0.04f);
+            slurT = slurT > 0.5f ? -1.0f : slurT + dt;
+        }
+        const float slurE = brass ? slurB : slurEnv;
 
         // Level from Dynamics: about 18 dB (strings) / 22 dB (brass) from pp to ff.
         auto level = [brass] (float d) { return std::exp2 (-(brass ? 22.0f : 18.0f) / 6.0206f * (1.0f - d)); };
-        const float slurLvl = 1.0f - 0.22f * slurEnv;
+        const float slurLvl = brass ? 1.0f - 0.9f * slurE : 1.0f - 0.22f * slurEnv;
         const float lv0 = level (dyn0) * slurLvl, lv1 = level (dyn) * slurLvl;
 
-        // Brightness: player low-pass cutoff in harmonics of the note.
+        // Bloom: the timbre (not the level) starts brighter and settles (< 0), or starts darker
+        // and opens up (> 0, scaled by Dynamics: the brassy build of loud trombones / horns).
+        // It moves a "timbre dynamics" that drives brightness, pulse width and drive.
+        float dynT = dyn;
+        if (const float bl = std::clamp (sp.bloom, -1.0f, 1.0f); std::abs (bl) > 1.0e-4f)
+        {
+            const float env = std::exp (-t / 0.15f);
+            const float envB = bl < 0.0f ? env : std::exp (-t / 0.25f); // the build is slower
+            dynT = std::clamp (dyn + (bl < 0.0f ? -bl * 0.2f * env : -bl * 0.8f * dyn * envB), 0.0f, 1.15f);
+        }
+
+        // Brightness: player low-pass cutoff in harmonics of the note. Brass: around the bell
+        // (follows the note only 0.4 octave per octave around C5, as measured on sampled brass).
         const float f0 = pitchToHz (keyF);
         const float bright = std::clamp (sp.brightness, 0.0f, 1.0f) - 0.5f;
-        float oct = brass ? 0.3f + 6.7f * std::pow (dyn, 1.5f) : 1.5f + 4.5f * std::pow (dyn, 0.8f);
+        // (Brass v0.7: closes more when soft, 7 * dyn^2 instead of 0.3 + 6.7 * dyn^1.5, with the bell shelf below.)
+        float oct = brass ? 7.0f * dynT * dynT : 1.5f + 4.5f * std::pow (dynT, 0.8f);
         oct += 3.0f * bright;
         oct += (brass ? 3.0f * dyn * dyn : 2.0f) * bite * attackEnv; // blat / bite
-        oct -= 1.5f * slurEnv;
-        const float fc = std::clamp (f0 * std::exp2 (oct), 60.0f, 0.45f * sampleRate);
+        oct -= 1.5f * slurE;
+        constexpr float kBellRef = 523.25f, kBellTrack = 0.4f;
+        const float fBase = brass ? kBellRef * std::exp2 (kBellTrack * std::log2 (f0 / kBellRef)) : f0;
+        const float fc = std::clamp (fBase * std::exp2 (oct), 60.0f, 0.45f * sampleRate);
         const float a = 1.0f - std::exp (-kTwoPi * fc * invSr);
+        // Brass: a second 12 dB stage that opens with Dynamics, so soft brass loses its top
+        // steeply (24 dB / octave) and loud brass is as before.
+        const float fc2 = brass ? std::clamp (fc * std::exp2 (-0.2f + 5.2f * dynT * dynT), 60.0f, 0.45f * sampleRate) : 0.0f;
+        const float a2s = brass ? 1.0f - std::exp (-kTwoPi * fc2 * invSr) : 1.0f;
         // Brass: the lips make a pulse that narrows as the player blows harder (a flat, bright
         // spectrum at ff), power-normalised so Dynamics' level curve stays in charge.
-        const float duty = brass ? 0.5f - 0.42f * std::pow (dyn, 1.2f) : 0.5f;
+        // (v0.7: narrower when soft too, 38 % instead of a hollow square, so soft brass has its 2nd harmonic.)
+        const float duty = brass ? std::max (0.06f, 0.38f - 0.30f * std::pow (dynT, 1.2f)) : 0.5f;
         const float pulseNorm = brass ? 0.577f / (2.0f * std::sqrt (duty * (1.0f - duty))) : 1.0f;
         const int wave = brass ? WaveSquare : WaveSaw;
-        const float drive = brass ? 1.0f + 2.0f * dyn * dyn * (1.0f + 2.0f * bite * attackEnv) : 0.0f;
+        const float drive = brass ? 1.0f + 2.0f * dynT * dynT * (1.0f + 2.0f * bite * attackEnv) : 0.0f;
         const float driveNorm = brass ? 1.0f / softClip (std::min (3.0f, drive)) : 1.0f;
 
         // Player attack (per player, after its entry delay).
         const float att = std::clamp (sp.attack, 0.0f, 1.0f);
-        const float tau = (brass ? 0.12f : 0.18f) * std::exp2 (-3.9f * att); // soft .. hard
+        // Strings: 180 ms .. 12 ms. Brass (v0.7): 150 ms .. 15 ms when loud (Attack 1 = the hardest
+        // sampled stab), and much slower when soft (mf ~7x, as sampled brass: -3 dB at ~35 ms at ff,
+        // 250-400 ms at p-mf), at most 0.3 s.
+        const float tau = brass ? std::min (0.3f, 0.15f * std::exp2 (-3.3f * att) * (1.0f + 40.0f * std::pow (1.0f - dyn, 2.2f)))
+                                : 0.18f * std::exp2 (-3.9f * att);
         const float attCoef = 1.0f - std::exp (-dt / tau);
+        // Brass: the first third of the level arrives at the loud speed, the rest at the soft one
+        // (sampled soft brass is -10 dB within ~50 ms, then creeps up over 300-400 ms).
+        const float attCoefFast = brass ? 1.0f - std::exp (-dt / std::min (tau, 0.3f * std::exp2 (-3.3f * att))) : attCoef;
         const float sfz = brass ? std::max (0.0f, att - 0.7f) / 0.3f * 0.6f * dyn : 0.0f;
+        // Brass held notes lean in and settle: about +2.5 dB around 0.35 s when soft, back by ~1.5 s
+        // (all the sampled brass pads), nothing at full Dynamics.
+        const float lean = brass ? 0.5f * (1.0f - dyn) : 0.0f;
 
         // Vibrato (cents) and its fade-in.
         const float vd = std::clamp (sp.vibDepth, 0.0f, 1.0f) * (brass ? 14.0f : 28.0f) * (0.55f + 0.45f * dyn);
@@ -298,33 +350,45 @@ public:
             const float amp0 = pl.amp;
             if (tp >= 0.0f)
             {
-                const float target = 1.0f + sfz * std::exp (-tp / 0.25f);
-                pl.amp += (target - pl.amp) * attCoef;
+                const float target = 1.0f + sfz * std::exp (-tp / 0.25f)
+                                     + lean * 1.9f * (1.0f - std::exp (-tp / 0.2f)) * std::exp (-tp / 0.8f);
+                pl.amp += (target - pl.amp) * (pl.amp < 0.32f ? attCoefFast : attCoef);
             }
             float g = amp0 * norm, gStep = (pl.amp - amp0) * norm / (float) n;
             float gl, gr;
             panGainsEP (pos + width * 0.85f * pl.seat, gl, gr);
-            float s1 = pl.lp1[0], s2 = pl.lp2[0];
+            float s1 = pl.lp1[0], s2 = pl.lp2[0], s3 = pl.lp1[1], s4 = pl.lp2[1];
             for (int i = 0; i < n; ++i)
             {
                 float x = pl.osc.tick (inc, wave, duty) * pulseNorm;
                 s1 += a * (x - s1);
                 s2 += a * (s1 - s2);
                 x = s2;
-                if (brass)
-                    x = softClip (x * drive) * driveNorm;
+                if (brass) // second stage (closes the top when soft), then the lips' saturation
+                {
+                    s3 += a2s * (s2 - s3);
+                    s4 += a2s * (s3 - s4);
+                    x = softClip (s4 * drive) * driveNorm;
+                }
                 x *= g;
                 g += gStep;
                 dryL[i] += x * gl;
                 dryR[i] += x * gr;
             }
+            pl.lp1[1] = s3;
+            pl.lp2[1] = s4;
             pl.lp1[0] = s1;
             pl.lp2[0] = s2;
         }
 
-        // Brass: the saturated pulse is asymmetric, so block its DC (about 8 Hz).
+        // Brass: the saturated pulse is asymmetric, so block its DC (about 8 Hz). Then the bell's
+        // radiation: a bell sends low frequencies out poorly, so everything below its cutoff is
+        // about 16 dB down (a low shelf). The brightness then belongs to the bell, not the note:
+        // low notes keep their upper harmonics and lose fundamental, as measured on sampled brass.
         if (brass)
         {
+            const float cBell = 1.0f - std::exp (-kTwoPi * bellHz (sp.body) * invSr);
+            constexpr float kShelf = 0.85f;
             const float rdc = 1.0f - kTwoPi * 8.0f * invSr;
             float* ch[2] = { dryL, dryR };
             for (int c = 0; c < 2; ++c)
@@ -334,7 +398,8 @@ public:
                     const float y = x - dcX[c] + rdc * dcY[c];
                     dcX[c] = x;
                     dcY[c] = y;
-                    ch[c][i] = y;
+                    bellLp[c] += cBell * (y - bellLp[c]);
+                    ch[c][i] = y - kShelf * bellLp[c];
                 }
         }
 
@@ -347,7 +412,7 @@ public:
             const float nf = std::clamp (f0 * (brass ? 3.0f : 2.0f), 150.0f, 0.4f * sampleRate);
             const float g = std::tan (kPi * nf * invSr), kq = brass ? 1.3f : 0.8f;
             const float a1 = 1.0f / (1.0f + g * (g + kq)), a2 = g * a1, a3 = g * a2;
-            const float boost = 1.0f + 3.0f * bite * attackEnv + (brass ? -0.5f : 1.5f) * slurEnv;
+            const float boost = 1.0f + 3.0f * bite * attackEnv + (brass ? -0.5f * slurE : 1.5f * slurEnv);
             const float avgAmp = player[0].amp;
             const float lvl = noiseAmt * 0.35f * (0.2f + 0.8f * dyn) * boost * std::min (1.0f, avgAmp + attackEnv * 0.5f);
             for (int i = 0; i < n; ++i)
@@ -437,10 +502,10 @@ private:
     int peaks = 0, loadedBody = -1, lastPlayers = 0;
     float direct = 1.0f, bodyNorm = 1.0f;
     NoiseSvf nsv;
-    float dcX[2] {}, dcY[2] {};
+    float dcX[2] {}, dcY[2] {}, bellLp[2] {};
     int tNote = 0;
     bool fresh = true;
-    float dynSm = -1.0f, attackEnv = 0.0f, slurEnv = 0.0f;
+    float dynSm = -1.0f, attackEnv = 0.0f, slurEnv = 0.0f, slurT = -1.0f;
     Rng rng;
 
     // Each player's own values, seeded from the key: a chord always sounds the same.
@@ -476,6 +541,19 @@ private:
             player[k].delay -= minDelay; // the first player starts at once
         lastPlayers = np;
         fresh = false;
+    }
+
+    // Where each bell starts to radiate well (the low shelf's corner).
+    static float bellHz (int body) noexcept
+    {
+        switch (body)
+        {
+            case SectionBodyTrumpet: return 1100.0f;
+            case SectionBodyTrombone: return 650.0f;
+            case SectionBodyHorn: return 900.0f;
+            case SectionBodyMuted: return 1400.0f;
+            default: return 800.0f;
+        }
     }
 
     void loadBody (int bodyIndex) noexcept
