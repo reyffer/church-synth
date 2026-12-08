@@ -24,6 +24,7 @@ namespace
 void strings (B& b, int e, int body, int players, float vol, float pos, float width, float coarse = 0.0f)
 {
     ensemble (b, e, SectionStrings, body, players, vol);
+    sec (b, e, "noise", 0.12f); // December 2026 update: bow noise lowered (was the 0.3 default)
     sec (b, e, "pos", pos);
     sec (b, e, "width", width);
     b.set ("e" + juce::String (e + 1) + "_coarse", coarse);
@@ -158,13 +159,13 @@ const std::vector<FactoryPreset>& pack4IIPresets()
               b.set ("e2_on", 0.0f);
               wheel (b, false, 0.38f, 0.4f);
               sec (b, 0, "bright", 0.2f);
-              sec (b, 0, "noise", 0.6f);
+              sec (b, 0, "noise", 0.28f);
               sec (b, 0, "vib_depth", 0.35f);
               sec (b, 0, "attack", 0.2f);
               sec (b, 0, "body_mix", 0.9f);
               bowed (b, 0.25f, 0.5f);
               orchHall (b, 0.45f);
-              orchMacros (b, false, "Air", "sec_noise", 0.35f);
+              orchMacros (b, false, "Air", "sec_noise", 0.2f);
           } },
         { "Violins Octaves II", "Strings/Brass", "First violins and seconds an octave apart, both sections seated left: soaring lines in one hand.",
           [] (B& b) {
@@ -221,7 +222,7 @@ const std::vector<FactoryPreset>& pack4IIPresets()
               sec (b, 0, "attack", 1.0f);
               sec (b, 0, "bite", 0.6f);
               sec (b, 0, "vib_depth", 0.0f);
-              sec (b, 0, "noise", 0.15f);
+              sec (b, 0, "noise", 0.07f);
               sec (b, 0, "body_mix", 0.85f);
               sec (b, 0, "loose", 0.15f);
               env (b, "env1", 0.001f, 0.7f, 0.0f, 0.5f);
@@ -238,7 +239,7 @@ const std::vector<FactoryPreset>& pack4IIPresets()
               bothSec (b, true, "attack", 1.0f);
               bothSec (b, true, "bite", 0.7f);
               bothSec (b, true, "vib_depth", 0.0f);
-              bothSec (b, true, "noise", 0.1f);
+              bothSec (b, true, "noise", 0.05f);
               bothSec (b, true, "loose", 0.3f);
               env (b, "env1", 0.001f, 0.35f, 0.0f, 0.3f);
               b.set ("amp_velo", 0.7f);
@@ -268,7 +269,7 @@ const std::vector<FactoryPreset>& pack4IIPresets()
               fullSection (b);
               bothSec (b, true, "dyn", 0.05f);
               bothSec (b, true, "vib_depth", 0.15f);
-              bothSec (b, true, "noise", 0.45f);
+              bothSec (b, true, "noise", 0.2f);
               env (b, "env2", 4.0f, 1.0f, 1.0f, 1.0f);
               b.route ("Env 2", "e1_sec_dyn", 0.9f).route ("Env 2", "e2_sec_dyn", 0.9f);
               lfo (b, 0, LfoTriangle, 13.0f, false);
@@ -282,13 +283,13 @@ const std::vector<FactoryPreset>& pack4IIPresets()
               fullSection (b, 0.75f, 0.5f);
               velDyn (b, true, 0.3f, 0.5f);
               bothSec (b, true, "bright", 0.15f);
-              bothSec (b, true, "noise", 0.75f);
+              bothSec (b, true, "noise", 0.38f);
               bothSec (b, true, "vib_depth", 0.25f);
               bothSec (b, true, "attack", 0.15f);
               bothSec (b, true, "body_mix", 0.5f);
               bowed (b, 0.3f, 0.5f);
               orchHall (b, 0.45f);
-              orchMacros (b, true, "Air", "sec_noise", 0.25f);
+              orchMacros (b, true, "Air", "sec_noise", 0.15f);
           } },
         { "String Ostinato II", "Sequence", "Short strings repeating the held chord in eighths. Hold a chord; follows the tempo.",
           [] (B& b) {
@@ -317,7 +318,7 @@ const std::vector<FactoryPreset>& pack4IIPresets()
               wheel (b, false, 0.5f, 0.5f);
               sec (b, 0, "vib_depth", 0.6f);
               sec (b, 0, "vib_delay", 0.3f);
-              sec (b, 0, "noise", 0.4f);
+              sec (b, 0, "noise", 0.18f);
               sec (b, 0, "attack", 0.45f);
               sec (b, 0, "body_mix", 0.9f);
               bowed (b, 0.2f, 0.6f);
@@ -333,7 +334,7 @@ const std::vector<FactoryPreset>& pack4IIPresets()
               sec (b, 0, "vib_depth", 0.55f);
               sec (b, 0, "vib_rate", 0.4f);
               sec (b, 0, "vib_delay", 0.35f);
-              sec (b, 0, "noise", 0.35f);
+              sec (b, 0, "noise", 0.15f);
               sec (b, 0, "attack", 0.4f);
               sec (b, 0, "body_mix", 0.9f);
               bowed (b, 0.22f, 0.6f);
@@ -348,7 +349,7 @@ const std::vector<FactoryPreset>& pack4IIPresets()
               wheel (b, true, 0.45f, 0.5f);
               bothSec (b, true, "into", 0.25f);
               bothSec (b, true, "vib_rate", 0.15f);
-              bothSec (b, true, "noise", 0.35f);
+              bothSec (b, true, "noise", 0.15f);
               bothSec (b, true, "attack", 0.3f);
               bothSec (b, true, "body_mix", 0.85f);
               bowed (b, 0.2f);

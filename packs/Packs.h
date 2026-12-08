@@ -66,6 +66,18 @@ juce::String pack4IINotes (const juce::String& presetName);
 const std::vector<FactoryPreset>& pack5IIPresets();
 juce::StringArray pack5IITags (const juce::String& presetName);
 juce::String pack5IINotes (const juce::String& presetName);
+const std::vector<FactoryPreset>& pack45Presets();
+juce::StringArray pack45Tags (const juce::String& presetName);
+juce::String pack45Notes (const juce::String& presetName);
+const std::vector<FactoryPreset>& pack55Presets();
+juce::StringArray pack55Tags (const juce::String& presetName);
+juce::String pack55Notes (const juce::String& presetName);
+const std::vector<FactoryPreset>& pack16Presets();
+juce::StringArray pack16Tags (const juce::String& presetName);
+juce::String pack16Notes (const juce::String& presetName);
+const std::vector<FactoryPreset>& pack17Presets();
+juce::StringArray pack17Tags (const juce::String& presetName);
+juce::String pack17Notes (const juce::String& presetName);
 
 inline const std::vector<PresetPack>& presetPacks()
 {
@@ -88,6 +100,11 @@ inline const std::vector<PresetPack>& presetPacks()
         // Packs 4 and 5 rebuilt on the Section engine (v0.6); the originals stay as they are.
         { "Pack 4 II - Orchestral Strings (Section engine)", &pack4IIPresets, &pack4IITags, &pack4IINotes },
         { "Pack 5 II - Brass (Section engine)", &pack5IIPresets, &pack5IITags, &pack5IINotes },
+        // December 2026 update: the reference sounds from the strings / brass work, recreated on the Section engine.
+        { "Pack 4.5 - Strings Section", &pack45Presets, &pack45Tags, &pack45Notes },
+        { "Pack 5.5 - Brass Section", &pack55Presets, &pack55Tags, &pack55Notes },
+        { "Pack 16 - Electric Piano 73", &pack16Presets, &pack16Tags, &pack16Notes },
+        { "Pack 17 - Organ", &pack17Presets, &pack17Tags, &pack17Notes },
     };
     return packs;
 }

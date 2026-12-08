@@ -11,10 +11,10 @@ juce::String pack5IINotes (const juce::String& presetName)
 
 How brass gets brighter: in the Brass family, Dynamics opens each player's tone much faster than it raises the level, and a soft saturator adds upper harmonics. Velocity adds to Dynamics, so hard notes are not just louder but much brighter, like a real horn player blowing harder.
 
-Lesson: soft brass also starts slowly. Play the same chord at velocity 50 and 120: the soft one takes a few hundred milliseconds to arrive and is dark, the loud one speaks at once and blares.
+Lesson: real soft brass starts slowly (a few hundred milliseconds) and dark. These presets (December 2026 update) sit near the top of Dynamics at normal velocities so they always speak quickly and bright; velocity changes the level more than the speed. For the slow, soft orchestral behaviour, see Pack 5.5 (Brass Section).
 
 Try: Macro 4 (Blat).)" },
-        { "Velvet RnB Brass II", R"(Recipe: six players on the Horn bell (darker than the trumpet), soft Dynamics, a little scoop and Bloom to the right (each note opens up as it sounds), chorus and hall. Soft playing starts the notes slowly by itself. The mod wheel swells the held chord.
+        { "Velvet RnB Brass II", R"(Recipe: six players on the Horn bell (darker than the trumpet), soft Dynamics, a little scoop, chorus and hall. Notes speak quickly at normal velocities (December 2026 update); the tone stays warm. The mod wheel swells the held chord.
 
 Use: 90s R&B ballads, under a vocal. Swell into the chord with the wheel instead of hitting the keys.
 
@@ -68,12 +68,12 @@ Try: Macro 4 (Blat). Play soft and loud to hear the brass bloom.)" },
         { "Horn Section II", R"(Recipe: three trumpets (left) and three trombones an octave down (right), the soul horn section in one patch. A scoop and some blat on both; the trumpets' tone settles (Bloom left), the trombones' builds (Bloom right).
 
 Use: soul, Motown, gospel lines and stabs. Play in octaves or close chords.)" },
-        { "French Horns II", R"(Recipe: four players on the Horn bell, which faces backwards on a real horn: dark and round. Bloom to the right lets each note open up; soft playing starts slowly by itself. A bigger hall.
+        { "French Horns II", R"(Recipe: four players on the Horn bell, which faces backwards on a real horn: dark and round. Bloom slightly to the right lets each note open up a little. A bigger hall.
 
 Use: film moments, hymns, noble chords. Swell with the mod wheel.
 
 Try: Macro 4 (Attack) for a firmer entry.)" },
-        { "French Horns Soft II", R"(Recipe: six horns, soft Dynamics, and a big hall: a warm bed under worship. At this softness the Section engine starts each note slowly and keeps the top dark by itself, as soft horns do. The mod wheel brings them up.)" },
+        { "French Horns Soft II", R"(Recipe: six horns, soft Dynamics, and a big hall: a warm bed under worship. Brightness kept low so they stay soft in tone, while the notes still speak quickly (December 2026 update). The mod wheel brings them up.)" },
         { "Solo Trumpet II", R"(Recipe: one player, Mono Legato with a short glide: legato notes slur (a quick, deep dip in level and brightness, as a trumpeter's slurred notes do) instead of re-attacking. A scoop on each new note, breath noise, a little late vibrato, aftertouch for more. Velocity and the mod wheel add Dynamics. The bell keeps low notes bright, as on a real trumpet.
 
 Lesson: play phrases legato and only lift between phrases, like a trumpeter breathing.)" },

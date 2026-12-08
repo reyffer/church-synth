@@ -5,6 +5,7 @@ ostinato, solo violin and cello, a chamber quartet and worship / cinematic beds.
 Every preset is tagged and has "How it's built" notes. Names end in "II".
 Needs Church Synth v0.8.0 or later (v0.8 retuned the strings and these presets
 against sampled string libraries: velocity, bow attack, scrape, width, releases).
+December 2026 update: the bow noise is lower on every preset (about 7 dB, scrape included).
 
 INSTALL
 Copy this whole folder into:

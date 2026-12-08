@@ -5,6 +5,10 @@ trumpet / trombone / horn sections, French horns, solo, muted trumpet and flugel
 Every preset is tagged and has "How it's built" notes. Names end in "II".
 Needs Church Synth v0.7.0 or later (retuned against sampled brass in v0.7; on v0.6
 the presets load but sound different).
+December 2026 update: sharper and quicker. Every preset now plays near the top of its Dynamics at
+normal velocities, so notes speak fast (at velocity 80: about 15 ms to -10 dB and
+25-60 ms to -3 dB, was up to 350 ms) and bright; velocity still changes the level.
+Attack is at or near the top everywhere, and trombones / horns build less slowly.
 
 INSTALL
 Copy this whole folder into:

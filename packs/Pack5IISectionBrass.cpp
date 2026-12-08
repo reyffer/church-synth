@@ -43,7 +43,9 @@ void both (B& b, bool two, const char* id, float v)
 }
 
 // Played like a brass player: velocity adds Dynamics, the wheel swells the held note.
-void touch (B& b, bool two, float base, float velocity, float wheel = 0.35f)
+// (December 2026 update: the presets start louder and use less of the soft range, so notes at normal playing
+// velocities speak quickly; amp velocity keeps soft-to-loud in the level.)
+void touch (B& b, bool two, float base, float velocity, float wheel = 0.35f, float ampVelo = 0.45f)
 {
     for (int e = 0; e < (two ? 2 : 1); ++e)
     {
@@ -53,7 +55,7 @@ void touch (B& b, bool two, float base, float velocity, float wheel = 0.35f)
         if (wheel != 0.0f)
             b.route ("Mod Wheel", d, wheel);
     }
-    b.set ("amp_velo", 0.2f);
+    b.set ("amp_velo", ampVelo);
 }
 
 void blown (B& b, float decay, float sustain, float release)
@@ -109,13 +111,13 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 4, 0.75f, 0.0f, 0.6f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.2f, 0.7f);
+              touch (b, false, 0.55f, 0.45f);
               both (b, false, "attack", 1.0f);
               both (b, false, "loose", 0.2f);
-              both (b, false, "bite", 0.5f);
+              both (b, false, "bite", 0.65f);
               both (b, false, "scoop", 0.2f);
               both (b, false, "vib_depth", 0.0f);
-              both (b, false, "bloom", -0.5f);
+              both (b, false, "bloom", -0.6f);
               blown (b, 1.0f, 1.0f, 0.06f);
               room (b, 0.2f);
               brassMacros (b, false, "Blat", "sec_bite", 0.4f);
@@ -124,12 +126,12 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyHorn, 6, 0.75f, 0.0f, 0.8f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.15f, 0.55f, 0.4f);
-              both (b, false, "attack", 0.85f);
+              touch (b, false, 0.42f, 0.45f, 0.3f);
+              both (b, false, "attack", 1.0f);
               both (b, false, "bright", 0.6f);
               both (b, false, "scoop", 0.12f);
               both (b, false, "vib_depth", 0.1f);
-              both (b, false, "bloom", 0.3f);
+              both (b, false, "bloom", 0.0f);
               blown (b, 1.0f, 1.0f, 0.25f);
               chorus (b, 0, 0.25f);
               hall (b, 0.25f);
@@ -139,11 +141,11 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 4, 0.7f, -0.2f, 0.6f);
               horns (b, 1, SectionBodyTrombone, 4, 0.6f, 0.3f, 0.5f, -12.0f);
-              touch (b, true, 0.1f, 0.3f, 0.0f);
-              both (b, true, "attack", 0.5f);
+              touch (b, true, 0.35f, 0.3f, 0.0f);
+              both (b, true, "attack", 0.9f);
               both (b, true, "vib_depth", 0.1f);
               env (b, "env2", 1.8f, 1.0f, 1.0f, 0.5f);
-              b.route ("Env 2", "e1_sec_dyn", 0.75f).route ("Env 2", "e2_sec_dyn", 0.75f);
+              b.route ("Env 2", "e1_sec_dyn", 0.55f).route ("Env 2", "e2_sec_dyn", 0.55f);
               sec (b, 0, "bloom", -0.3f);
               sec (b, 1, "bloom", 0.5f);
               blown (b, 1.0f, 1.0f, 0.2f);
@@ -154,7 +156,7 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 4, 0.75f, -0.15f, 0.6f);
               horns (b, 1, SectionBodyTrombone, 3, 0.55f, 0.3f, 0.5f, -12.0f);
-              touch (b, true, 0.3f, 0.65f, 0.0f);
+              touch (b, true, 0.6f, 0.4f, 0.0f);
               both (b, true, "attack", 1.0f);
               both (b, true, "bite", 0.8f);
               both (b, true, "scoop", 0.1f);
@@ -170,9 +172,9 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 6, 0.7f, 0.0f, 0.9f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.35f, 0.55f);
+              touch (b, false, 0.55f, 0.45f);
               both (b, false, "bright", 0.7f);
-              both (b, false, "attack", 0.8f);
+              both (b, false, "attack", 1.0f);
               both (b, false, "body_mix", 0.45f);
               both (b, false, "vib_depth", 0.0f);
               both (b, false, "bloom", -0.3f);
@@ -185,13 +187,13 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 4, 0.7f, -0.25f, 0.5f);
               horns (b, 1, SectionBodyTrombone, 4, 0.6f, 0.3f, 0.5f, -12.0f);
-              touch (b, true, 0.2f, 0.7f);
-              both (b, true, "attack", 0.85f);
+              touch (b, true, 0.55f, 0.45f);
+              both (b, true, "attack", 1.0f);
               both (b, true, "scoop", 0.15f);
               both (b, true, "vib_depth", 0.0f);
               sec (b, 0, "bloom", -0.4f);
-              sec (b, 1, "bloom", 0.6f);
-              sec (b, 1, "attack", 0.7f);
+              sec (b, 1, "bloom", 0.3f);
+              sec (b, 1, "attack", 0.95f);
               blown (b, 1.0f, 1.0f, 0.1f);
               room (b, 0.2f);
               brassMacros (b, true, "Scoop", "sec_scoop", 0.4f);
@@ -200,13 +202,13 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 5, 0.75f, -0.15f, 0.7f);
               horns (b, 1, SectionBodyTrombone, 3, 0.55f, 0.3f, 0.5f, -12.0f);
-              touch (b, true, 0.25f, 0.7f);
-              both (b, true, "attack", 0.9f);
-              both (b, true, "bite", 0.6f);
+              touch (b, true, 0.58f, 0.42f);
+              both (b, true, "attack", 1.0f);
+              both (b, true, "bite", 0.75f);
               both (b, true, "scoop", 0.55f);
               both (b, true, "vib_depth", 0.05f);
               sec (b, 0, "bloom", -0.4f);
-              sec (b, 1, "bloom", 0.6f);
+              sec (b, 1, "bloom", 0.3f);
               blown (b, 1.0f, 1.0f, 0.08f);
               room (b, 0.2f);
               brassMacros (b, true, "Scoop", "sec_scoop", 0.4f);
@@ -216,7 +218,7 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 4, 0.75f, 0.0f, 0.6f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.3f, 0.7f, 0.0f);
+              touch (b, false, 0.62f, 0.38f, 0.0f);
               both (b, false, "bright", 0.8f);
               both (b, false, "attack", 1.0f);
               both (b, false, "bite", 1.0f);
@@ -230,8 +232,8 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 4, 0.75f, 0.0f, 0.6f, -5.0f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.3f, 0.6f);
-              both (b, false, "attack", 0.85f);
+              touch (b, false, 0.55f, 0.45f);
+              both (b, false, "attack", 1.0f);
               both (b, false, "scoop", 0.0f);
               both (b, false, "vib_depth", 0.0f);
               both (b, false, "bloom", -0.4f);
@@ -266,9 +268,9 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 4, 0.75f, -0.15f, 0.6f);
               horns (b, 1, SectionBodyTrombone, 3, 0.55f, 0.3f, 0.5f, -12.0f);
-              touch (b, true, 0.2f, 0.7f, 0.0f);
-              both (b, true, "attack", 0.9f);
-              both (b, true, "bite", 0.5f);
+              touch (b, true, 0.58f, 0.42f, 0.0f);
+              both (b, true, "attack", 1.0f);
+              both (b, true, "bite", 0.65f);
               both (b, true, "vib_depth", 0.0f);
               both (b, true, "loose", 0.15f);
               both (b, true, "bloom", -0.7f);
@@ -281,12 +283,12 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 8, 0.75f, -0.15f, 0.9f);
               horns (b, 1, SectionBodyTrombone, 6, 0.6f, 0.25f, 0.7f, -12.0f);
-              touch (b, true, 0.45f, 0.5f);
-              both (b, true, "attack", 0.95f);
+              touch (b, true, 0.65f, 0.4f);
+              both (b, true, "attack", 1.0f);
               both (b, true, "bite", 0.7f);
               both (b, true, "vib_depth", 0.0f);
               sec (b, 0, "bloom", -0.3f);
-              sec (b, 1, "bloom", 0.7f);
+              sec (b, 1, "bloom", 0.35f);
               blown (b, 1.0f, 1.0f, 0.15f);
               b.fx (0, FxDistortion, { { 0, 0.15f }, { 1, 0.25f }, { 10, 0.4f } });
               hall (b, 0.3f);
@@ -297,8 +299,8 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 4, 0.75f, -0.1f, 0.6f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.2f, 0.7f);
-              both (b, false, "attack", 0.95f);
+              touch (b, false, 0.55f, 0.45f);
+              both (b, false, "attack", 1.0f);
               both (b, false, "loose", 0.2f);
               both (b, false, "bright", 0.42f);
               both (b, false, "scoop", 0.3f);
@@ -313,12 +315,12 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrombone, 4, 0.75f, 0.35f, 0.5f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.2f, 0.8f);
-              both (b, false, "attack", 0.7f);
+              touch (b, false, 0.55f, 0.45f);
+              both (b, false, "attack", 1.0f);
               both (b, false, "bite", 0.4f);
               both (b, false, "scoop", 0.15f);
               both (b, false, "vib_depth", 0.0f);
-              both (b, false, "bloom", 0.8f);
+              both (b, false, "bloom", 0.4f);
                             blown (b, 1.0f, 1.0f, 0.1f);
               room (b, 0.22f);
               brassMacros (b, false, "Blat", "sec_bite", 0.4f);
@@ -327,15 +329,15 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyTrumpet, 3, 0.7f, -0.35f, 0.4f);
               horns (b, 1, SectionBodyTrombone, 3, 0.6f, 0.35f, 0.4f, -12.0f);
-              touch (b, true, 0.2f, 0.7f);
-              both (b, true, "attack", 0.95f);
+              touch (b, true, 0.55f, 0.45f);
+              both (b, true, "attack", 1.0f);
               both (b, true, "loose", 0.2f);
               both (b, true, "bite", 0.4f);
               both (b, true, "scoop", 0.25f);
               both (b, true, "vib_depth", 0.0f);
               sec (b, 0, "bloom", -0.5f);
-              sec (b, 1, "bloom", 0.6f);
-              sec (b, 1, "attack", 0.7f);
+              sec (b, 1, "bloom", 0.3f);
+              sec (b, 1, "attack", 0.95f);
               blown (b, 1.0f, 1.0f, 0.06f);
               room (b, 0.2f);
               brassMacros (b, true, "Scoop", "sec_scoop", 0.4f);
@@ -344,12 +346,12 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyHorn, 4, 0.75f, -0.1f, 0.7f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.2f, 0.6f, 0.4f);
-              both (b, false, "attack", 0.9f);
+              touch (b, false, 0.48f, 0.45f, 0.35f);
+              both (b, false, "attack", 1.0f);
               both (b, false, "bright", 0.35f);
               both (b, false, "scoop", 0.05f);
               both (b, false, "vib_depth", 0.0f);
-              both (b, false, "bloom", 0.5f);
+              both (b, false, "bloom", 0.2f);
               blown (b, 1.0f, 1.0f, 0.15f);
               hall (b, 0.32f, 0.8f, 0.7f);
               brassMacros (b, false, "Attack", "sec_attack", 0.5f);
@@ -358,12 +360,12 @@ const std::vector<FactoryPreset>& pack5IIPresets()
           [] (B& b) {
               horns (b, 0, SectionBodyHorn, 6, 0.8f, 0.0f, 0.8f);
               b.set ("e2_on", 0.0f);
-              touch (b, false, 0.15f, 0.5f, 0.4f);
-              both (b, false, "attack", 0.9f);
+              touch (b, false, 0.42f, 0.4f, 0.35f);
+              both (b, false, "attack", 1.0f);
               both (b, false, "bright", 0.55f);
               both (b, false, "noise", 0.2f);
               both (b, false, "vib_depth", 0.0f);
-              both (b, false, "bloom", 0.3f);
+              both (b, false, "bloom", 0.0f);
               blown (b, 1.0f, 1.0f, 0.3f);
               hall (b, 0.4f, 0.85f, 0.75f);
               brassMacros (b, false, "Attack", "sec_attack", 0.5f);
@@ -374,14 +376,14 @@ const std::vector<FactoryPreset>& pack5IIPresets()
               horns (b, 0, SectionBodyTrumpet, 1, 0.8f, 0.0f, 0.0f);
               b.set ("e2_on", 0.0f);
               soloHorn (b, 0.04f);
-              touch (b, false, 0.2f, 0.65f);
-              both (b, false, "attack", 0.8f);
+              touch (b, false, 0.5f, 0.5f);
+              both (b, false, "attack", 1.0f);
               both (b, false, "bright", 0.6f);
               both (b, false, "scoop", 0.35f);
               both (b, false, "noise", 0.45f);
               both (b, false, "vib_depth", 0.15f);
               both (b, false, "vib_delay", 0.5f);
-              both (b, false, "bloom", -0.3f);
+              both (b, false, "bloom", -0.45f);
               blown (b, 1.0f, 1.0f, 0.08f);
               room (b, 0.28f);
               brassMacros (b, false, "Scoop", "sec_scoop", 0.4f);
@@ -391,8 +393,8 @@ const std::vector<FactoryPreset>& pack5IIPresets()
               horns (b, 0, SectionBodyMuted, 1, 0.85f, 0.0f, 0.0f);
               b.set ("e2_on", 0.0f);
               soloHorn (b, 0.04f);
-              touch (b, false, 0.25f, 0.6f);
-              both (b, false, "attack", 0.7f);
+              touch (b, false, 0.5f, 0.5f);
+              both (b, false, "attack", 0.95f);
               both (b, false, "scoop", 0.2f);
               both (b, false, "noise", 0.5f);
               both (b, false, "vib_depth", 0.15f);
@@ -408,8 +410,8 @@ const std::vector<FactoryPreset>& pack5IIPresets()
               horns (b, 0, SectionBodyHorn, 1, 0.85f, 0.0f, 0.0f);
               b.set ("e2_on", 0.0f);
               soloHorn (b, 0.05f);
-              touch (b, false, 0.2f, 0.6f);
-              both (b, false, "attack", 0.6f);
+              touch (b, false, 0.45f, 0.5f);
+              both (b, false, "attack", 0.9f);
               both (b, false, "bright", 0.65f);
               both (b, false, "scoop", 0.15f);
               both (b, false, "noise", 0.6f);
