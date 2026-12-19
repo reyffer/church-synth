@@ -1,7 +1,10 @@
 #include "Theme.h"
 
+#include <map>
+
 #include "BinaryData.h"
 #include "dsp/Params.h"
+#include "../PresetManager.h"
 
 namespace ui
 {
@@ -38,6 +41,11 @@ LookAndFeel::LookAndFeel()
 {
     regular = typeface (false);
     bold = typeface (true);
+    applyColours();
+}
+
+void LookAndFeel::applyColours()
+{
     setColour (juce::ResizableWindow::backgroundColourId, col::bg);
     setColour (juce::Label::textColourId, col::text);
     setColour (juce::Slider::textBoxTextColourId, col::text);
@@ -77,6 +85,161 @@ LookAndFeel::LookAndFeel()
     setColour (juce::DocumentWindow::textColourId, col::text);
 }
 
+// ===========================================================================
+// Settings and appearance
+// ===========================================================================
+namespace
+{
+juce::File settingsFile() { return PresetManager::rootFolder().getChildFile ("Settings.xml"); }
+
+std::unique_ptr<juce::XmlElement>& settingsCache()
+{
+    static std::unique_ptr<juce::XmlElement> x;
+    return x;
+}
+
+juce::XmlElement& settingsXml()
+{
+    auto& x = settingsCache();
+    if (x == nullptr)
+    {
+        x = juce::XmlDocument::parse (settingsFile());
+        if (x == nullptr || ! x->hasTagName ("ChurchSynthSettings"))
+            x = std::make_unique<juce::XmlElement> ("ChurchSynthSettings");
+    }
+    return *x;
+}
+
+struct PaletteEntry
+{
+    juce::Colour* value;
+    juce::Colour base;
+    int kind; // 0 background, 1 text, 2 accent
+};
+
+std::vector<PaletteEntry>& palette()
+{
+    static std::vector<PaletteEntry> p = [] {
+        std::vector<PaletteEntry> v;
+        for (auto* c : { &col::bg, &col::panel, &col::panelHi, &col::panelLo, &col::border, &col::knobBody, &col::knobTrack })
+            v.push_back ({ c, *c, 0 });
+        for (auto* c : { &col::text, &col::textDim, &col::textFaint })
+            v.push_back ({ c, *c, 1 });
+        for (auto* c : { &col::accent, &col::accentDim, &col::gold, &col::warn, &col::led, &col::modKeyboard, &col::modEnv,
+                         &col::modLfo, &col::modFunc, &col::modRandom, &col::modComb, &col::modMacro })
+            v.push_back ({ c, *c, 2 });
+        return v;
+    }();
+    return p;
+}
+
+Appearance& appearanceNow()
+{
+    static Appearance a;
+    return a;
+}
+
+juce::Colour adjusted (juce::Colour c, int kind, const Appearance& a)
+{
+    float h, s, b;
+    c.getHSB (h, s, b);
+    if (kind == 0)
+    {
+        const float v = juce::jlimit (-1.0f, 1.0f, a.background);
+        b = v >= 0.0f ? b + v * 0.2f : b * (1.0f + 0.75f * v);
+    }
+    else if (kind == 1)
+    {
+        const float v = juce::jlimit (-1.0f, 1.0f, a.text);
+        b = v >= 0.0f ? b + (1.0f - b) * v : b * (1.0f + 0.45f * v);
+    }
+    else
+    {
+        const float v = juce::jlimit (-1.0f, 1.0f, a.accent);
+        s = v >= 0.0f ? s + (1.0f - s) * v * 0.8f : s * (1.0f + v);
+    }
+    return juce::Colour::fromHSV (h, juce::jlimit (0.0f, 1.0f, s), juce::jlimit (0.0f, 1.0f, b), c.getFloatAlpha());
+}
+
+void remapTree (juce::Component& c, const std::function<juce::Colour (juce::Colour)>& map)
+{
+    // Colour ids set on the component itself (stored as "jcclr_<hex id>" properties).
+    std::vector<std::pair<int, juce::Colour>> ids;
+    const auto& props = c.getProperties();
+    for (int i = 0; i < props.size(); ++i)
+    {
+        const auto name = props.getName (i).toString();
+        if (name.startsWith ("jcclr_"))
+            ids.push_back ({ name.substring (6).getHexValue32(), juce::Colour ((juce::uint32) (int) props.getValueAt (i)) });
+    }
+    for (auto& [id, colour] : ids)
+        if (const auto n = map (colour); n != colour)
+            c.setColour (id, n);
+    if (auto* h = dynamic_cast<ColourHolder*> (&c))
+        h->remapColours (map);
+    c.repaint();
+    for (auto* ch : c.getChildren())
+        remapTree (*ch, map);
+}
+} // namespace
+
+double uiSetting (const juce::String& name, double def)
+{
+    return settingsXml().getDoubleAttribute (name, def);
+}
+
+void setUiSetting (const juce::String& name, double value)
+{
+    auto& x = settingsXml();
+    // Another instance may have written since: start from the file, then set ours.
+    if (auto fresh = juce::XmlDocument::parse (settingsFile()); fresh != nullptr && fresh->hasTagName ("ChurchSynthSettings"))
+        x = *fresh;
+    x.setAttribute (name, value);
+    PresetManager::rootFolder().createDirectory();
+    x.writeTo (settingsFile());
+}
+
+Appearance currentAppearance()
+{
+    return appearanceNow();
+}
+
+Appearance savedAppearance()
+{
+    Appearance a;
+    a.background = (float) juce::jlimit (-1.0, 1.0, uiSetting ("uiBackground", 0.0));
+    a.text = (float) juce::jlimit (-1.0, 1.0, uiSetting ("uiText", 0.0));
+    a.accent = (float) juce::jlimit (-1.0, 1.0, uiSetting ("uiAccent", 0.0));
+    return a;
+}
+
+void saveAppearance (const Appearance& a)
+{
+    setUiSetting ("uiBackground", a.background);
+    setUiSetting ("uiText", a.text);
+    setUiSetting ("uiAccent", a.accent);
+}
+
+void applyAppearance (const Appearance& a, juce::Component* root)
+{
+    std::map<juce::uint32, juce::Colour> moved; // old ARGB -> new colour
+    for (auto& e : palette())
+    {
+        const auto n = adjusted (e.base, e.kind, a);
+        if (n != *e.value)
+            moved[e.value->getARGB()] = n;
+        *e.value = n;
+    }
+    appearanceNow() = a;
+    if (auto* lnf = dynamic_cast<LookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+        lnf->applyColours();
+    if (root != nullptr && ! moved.empty())
+        remapTree (*root, [&moved] (juce::Colour c) {
+            const auto it = moved.find (c.getARGB());
+            return it != moved.end() ? it->second : c;
+        });
+}
+
 juce::Typeface::Ptr LookAndFeel::getTypefaceForFont (const juce::Font& f)
 {
     return f.isBold() ? bold : regular;
@@ -93,6 +256,9 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
     const float trackW = juce::jmax (2.0f, radius * 0.13f);
     const bool enabled = s.isEnabled();
     const auto valueCol = s.findColour (juce::Slider::rotarySliderFillColourId);
+    // Live modulation (set by Knob): the arc and pointer follow the modulated value.
+    if (const auto live = (float) (double) s.getProperties().getWithDefault ("livePos", -1.0); live >= 0.0f)
+        pos = live;
 
     // Track
     juce::Path track;

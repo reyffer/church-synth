@@ -1,5 +1,7 @@
 #include "Visuals.h"
 
+#include <complex>
+
 #include "dsp/Content.h"
 #include "dsp/Envelope.h"
 #include "dsp/MultiFilter.h"
@@ -195,61 +197,151 @@ void WavetableDisplay::paint (juce::Graphics& g)
 }
 
 // ===========================================================================
-void FilterDisplay::refreshView()
+namespace
 {
-    const juce::String p = "f" + juce::String (index + 1) + "_";
-    juce::String key;
-    for (auto* s : { "on", "type", "mode", "cutoff", "reso", "drive", "analog", "a", "b", "c", "submode" })
-        key << juce::String (ctx.value (p + s), 3) << ",";
-    if (key == lastKey)
-        return;
-    lastKey = key;
-    active = ctx.boolValue (p + "on");
+// In-place radix-2 FFT (n a power of two).
+void fft (std::vector<std::complex<float>>& x)
+{
+    const size_t n = x.size();
+    for (size_t i = 1, j = 0; i < n; ++i)
+    {
+        size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j)
+            std::swap (x[i], x[j]);
+    }
+    for (size_t len = 2; len <= n; len <<= 1)
+    {
+        const float ang = -juce::MathConstants<float>::twoPi / (float) len;
+        const std::complex<float> wl (std::cos (ang), std::sin (ang));
+        for (size_t i = 0; i < n; i += len)
+        {
+            std::complex<float> w (1.0f, 0.0f);
+            for (size_t k = 0; k < len / 2; ++k)
+            {
+                const auto u = x[i + k], v = x[i + k + len / 2] * w;
+                x[i + k] = u + v;
+                x[i + k + len / 2] = u - v;
+                w *= wl;
+            }
+        }
+    }
+}
 
+const char* const kFilterModulated[] = { "cutoff", "reso", "drive", "a", "b", "c" };
+
+// Magnitude response (dB at 120 log-spaced frequencies, 20 Hz - 20 kHz) from the real filter code.
+std::vector<float> filterResponse (const cs::FilterParams& fp)
+{
     static auto filter = std::make_unique<cs::MultiFilter>();
     constexpr float sr = 48000.0f;
-    cs::FilterParams fp;
-    fp.on = true;
-    fp.type = ctx.intValue (p + "type");
-    fp.mode = ctx.intValue (p + "mode");
-    fp.cutoff = ctx.value (p + "cutoff");
-    fp.reso = ctx.value (p + "reso");
-    fp.drive = ctx.value (p + "drive");
-    fp.analog = ctx.boolValue (p + "analog");
-    fp.a = ctx.value (p + "a");
-    fp.b = ctx.value (p + "b");
-    fp.c = ctx.value (p + "c");
-    fp.submode = ctx.intValue (p + "submode");
     filter->setSampleRate (sr);
     filter->reset();
     for (int i = 0; i < 400; ++i) // let control-rate state (e.g. the LPG vactrol) settle
         filter->setup (fp, fp.cutoff);
 
-    constexpr int n = 4096;
-    std::vector<float> ir (n);
+    constexpr int n = 4096, nfft = 8192;
+    std::vector<std::complex<float>> x ((size_t) nfft);
     for (int i = 0; i < n; ++i)
     {
         if (i % cs::kBlock == 0)
             filter->setup (fp, fp.cutoff);
         float l = i == 0 ? 0.25f : 0.0f, r = l;
         filter->process (l, r, 0.0f);
-        ir[(size_t) i] = std::isfinite (l) ? l * 4.0f : 0.0f;
+        x[(size_t) i] = std::isfinite (l) ? l * 4.0f : 0.0f;
     }
+    fft (x);
     constexpr int bins = 120;
-    mags.assign (bins, -60.0f);
+    std::vector<float> out (bins, -60.0f);
     for (int b = 0; b < bins; ++b)
     {
         const double f = 20.0 * std::pow (1000.0, (double) b / (bins - 1));
-        const double w = juce::MathConstants<double>::twoPi * f / sr;
-        double re = 0.0, im = 0.0;
-        for (int i = 0; i < n; ++i)
-        {
-            re += ir[(size_t) i] * std::cos (w * i);
-            im -= ir[(size_t) i] * std::sin (w * i);
-        }
-        mags[(size_t) b] = (float) juce::jlimit (-60.0, 30.0, 20.0 * std::log10 (std::sqrt (re * re + im * im) + 1.0e-9));
+        const double pos = f * nfft / sr;
+        const size_t k = (size_t) pos;
+        const float t = (float) (pos - (double) k);
+        const float m = std::abs (x[k]) * (1.0f - t) + std::abs (x[k + 1]) * t;
+        out[(size_t) b] = (float) juce::jlimit (-60.0, 30.0, 20.0 * std::log10 ((double) m + 1.0e-9));
     }
-    repaint();
+    return out;
+}
+} // namespace
+
+FilterDisplay::FilterDisplay (UiContext& c, int filter) : ctx (c), index (filter)
+{
+    const juce::String p = "f" + juce::String (index + 1) + "_";
+    for (int i = 0; i < 6; ++i)
+        dests[i] = cs::findModDest ((p + kFilterModulated[i]).toStdString());
+    ctx.addLive (this);
+}
+
+FilterDisplay::~FilterDisplay()
+{
+    ctx.removeLive (this);
+}
+
+void FilterDisplay::liveTick()
+{
+    if (isVisible() && visibleInEditor (*this))
+        refreshView();
+}
+
+void FilterDisplay::refreshView()
+{
+    const juce::String p = "f" + juce::String (index + 1) + "_";
+    auto params = [&] (bool live) {
+        cs::FilterParams fp;
+        fp.on = true;
+        fp.type = ctx.intValue (p + "type");
+        fp.mode = ctx.intValue (p + "mode");
+        fp.analog = ctx.boolValue (p + "analog");
+        fp.submode = ctx.intValue (p + "submode");
+        float* v[6] = { &fp.cutoff, &fp.reso, &fp.drive, &fp.a, &fp.b, &fp.c };
+        for (int i = 0; i < 6; ++i)
+            *v[i] = live ? ctx.modulatedValue (dests[i], p + kFilterModulated[i]) : ctx.value (p + kFilterModulated[i]);
+        return fp;
+    };
+    auto keyOf = [] (const cs::FilterParams& fp) {
+        juce::String k;
+        k << fp.type << "," << fp.mode << "," << (int) fp.analog << "," << fp.submode << ","
+          << juce::String (std::log2 (juce::jmax (1.0f, fp.cutoff)), 3) << "," << juce::String (fp.reso, 3) << ","
+          << juce::String (fp.drive, 3) << "," << juce::String (fp.a, 3) << "," << juce::String (fp.b, 3) << "," << juce::String (fp.c, 3);
+        return k;
+    };
+    bool changed = false;
+    const auto base = params (false);
+    const auto key = keyOf (base) + (ctx.boolValue (p + "on") ? "+" : "-");
+    if (key != lastKey)
+    {
+        lastKey = key;
+        active = ctx.boolValue (p + "on");
+        mags = filterResponse (base);
+        changed = true;
+    }
+    bool modulated = false;
+    for (int d : dests)
+        modulated = modulated || (d >= 0 && ctx.hasRouteTo (d));
+    juce::String liveKey;
+    cs::FilterParams live;
+    if (modulated && active)
+    {
+        live = params (true);
+        liveKey = keyOf (live);
+        if (liveKey == keyOf (base))
+            liveKey.clear(); // at rest: just the set curve
+    }
+    if (liveKey != lastLiveKey)
+    {
+        lastLiveKey = liveKey;
+        if (liveKey.isEmpty())
+            liveMags.clear();
+        else
+            liveMags = filterResponse (live);
+        changed = true;
+    }
+    if (changed)
+        repaint();
 }
 
 void FilterDisplay::paint (juce::Graphics& g)
@@ -266,20 +358,41 @@ void FilterDisplay::paint (juce::Graphics& g)
     if (mags.empty())
         return;
     const float top = 18.0f, bottom = -36.0f; // dB range shown
-    juce::Path p;
-    for (size_t i = 0; i < mags.size(); ++i)
-    {
-        const float x = r.getX() + r.getWidth() * (float) i / (float) (mags.size() - 1);
-        const float y = r.getY() + r.getHeight() * (top - juce::jlimit (bottom, top, mags[i])) / (top - bottom);
-        if (i == 0)
-            p.startNewSubPath (x, y);
-        else
-            p.lineTo (x, y);
-    }
+    auto curve = [&] (const std::vector<float>& m) {
+        juce::Path p;
+        for (size_t i = 0; i < m.size(); ++i)
+        {
+            const float x = r.getX() + r.getWidth() * (float) i / (float) (m.size() - 1);
+            const float y = r.getY() + r.getHeight() * (top - juce::jlimit (bottom, top, m[i])) / (top - bottom);
+            if (i == 0)
+                p.startNewSubPath (x, y);
+            else
+                p.lineTo (x, y);
+        }
+        return p;
+    };
     const auto c = active ? col::accent : col::textFaint;
-    fillUnder (g, p, r, r.getBottom(), c);
-    g.setColour (c);
-    g.strokePath (p, juce::PathStrokeType (1.6f));
+    if (! liveMags.empty())
+    {
+        // Modulated: the set curve faint, the live one filled.
+        const auto set = curve (mags);
+        g.setColour (col::text.withAlpha (0.35f));
+        juce::Path dashed;
+        const float dashes[] = { 3.0f, 3.0f };
+        juce::PathStrokeType (1.2f).createDashedStroke (dashed, set, dashes, 2);
+        g.fillPath (dashed);
+        const auto p = curve (liveMags);
+        fillUnder (g, p, r, r.getBottom(), c);
+        g.setColour (c);
+        g.strokePath (p, juce::PathStrokeType (1.8f));
+    }
+    else
+    {
+        const auto p = curve (mags);
+        fillUnder (g, p, r, r.getBottom(), c);
+        g.setColour (c);
+        g.strokePath (p, juce::PathStrokeType (1.6f));
+    }
     if (! active)
     {
         g.setColour (col::textDim);

@@ -62,25 +62,33 @@ private:
 };
 
 // Filter response computed from the real filter code (impulse -> magnitude).
-class FilterDisplay final : public juce::Component, public Refreshable
+// When cutoff / resonance / drive / the model controls are modulated, the curve follows the
+// modulation live (newest voice) and the set curve stays as a faint line.
+class FilterDisplay final : public juce::Component, public Refreshable, private LiveListener
 {
 public:
-    FilterDisplay (UiContext& c, int filter) : ctx (c), index (filter) {}
+    FilterDisplay (UiContext& c, int filter);
+    ~FilterDisplay() override;
     void paint (juce::Graphics&) override;
     void refreshView() override;
+    bool isLive() const noexcept { return ! liveMags.empty(); } // tests
 
 private:
     UiContext& ctx;
     int index;
-    std::vector<float> mags; // dB at log-spaced frequencies
-    juce::String lastKey;
+    std::vector<float> mags, liveMags; // dB at log-spaced frequencies (set / modulated)
+    juce::String lastKey, lastLiveKey;
     bool active = true;
+    int dests[6] {};
+    void liveTick() override;
 };
 
 // Envelope curve; drag the points to set attack, decay / sustain and release.
-class EnvDisplay final : public juce::Component, public Refreshable, public juce::SettableTooltipClient
+class EnvDisplay final : public juce::Component, public Refreshable, public juce::SettableTooltipClient, public ColourHolder
 {
 public:
+    void remapColours (const std::function<juce::Colour (juce::Colour)>& m) override { colourUsed = m (colourUsed); }
+
     EnvDisplay (UiContext& c, juce::String prefix, juce::Colour colour);
     void paint (juce::Graphics&) override;
     void refreshView() override { repaint(); }
@@ -140,9 +148,11 @@ private:
 };
 
 // Keyboard response curve (velocity / aftertouch / keytrack): drag to bend.
-class CurveEditor final : public juce::Component, public Refreshable, public juce::SettableTooltipClient
+class CurveEditor final : public juce::Component, public Refreshable, public juce::SettableTooltipClient, public ColourHolder
 {
 public:
+    void remapColours (const std::function<juce::Colour (juce::Colour)>& m) override { colourUsed = m (colourUsed); }
+
     CurveEditor (UiContext& c, juce::String paramId, juce::String title, juce::Colour colour);
     void paint (juce::Graphics&) override;
     void refreshView() override { repaint(); }
@@ -160,9 +170,11 @@ private:
 };
 
 // Rolling trace of a modulation source (mod strip tiles, random view).
-class Scope final : public juce::Component
+class Scope final : public juce::Component, public ColourHolder
 {
 public:
+    void remapColours (const std::function<juce::Colour (juce::Colour)>& m) override { colourUsed = m (colourUsed); }
+
     explicit Scope (juce::Colour c) : colourUsed (c) {}
     void push (float v);
     void paint (juce::Graphics&) override;

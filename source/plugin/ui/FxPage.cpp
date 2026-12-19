@@ -194,7 +194,7 @@ public:
         dropHover = false;
         const int src = s.description.toString().fromFirstOccurrenceOf ("modsrc:", false, false).getIntValue();
         if (! ctx.hasRoute (src, dest))
-            ctx.setRouteAmount (src, dest, 0.0f);
+            ctx.setRouteAmount (src, dest, UiContext::kNewRouteAmount);
         ctx.setDraggingSource (-1);
         repaint();
         if (ctx.openWheels)

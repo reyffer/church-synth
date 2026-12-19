@@ -36,6 +36,7 @@ public:
     void tick();
     void showTab (int t);
     void showTabForSource (int source);
+    void setEnvBars (bool bars); // envelope controls as knobs or ADSR bars (tests; users use the switch)
     int currentTab() const noexcept { return current; }
     juce::Rectangle<int> tabBounds (int t) const { return tabRect (t); }
 

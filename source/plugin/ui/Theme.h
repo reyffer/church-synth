@@ -8,35 +8,64 @@
 
 namespace ui
 {
+// The palette. Values follow the Appearance options (background / text brightness,
+// accent saturation); paint code reads them each time, never caches them (or implements
+// ColourHolder below).
 namespace col
 {
-const juce::Colour bg (0xff141519);
-const juce::Colour panel (0xff1f2126);
-const juce::Colour panelHi (0xff272a31);
-const juce::Colour panelLo (0xff191a1e);
-const juce::Colour border (0xff30333b);
-const juce::Colour text (0xffdfe1e6);
-const juce::Colour textDim (0xff8b8f99);
-const juce::Colour textFaint (0xff5c606a);
-const juce::Colour accent (0xff2fc6b8);     // values, active controls
-const juce::Colour accentDim (0xff1d7c74);
-const juce::Colour gold (0xfff0b44c);       // brand, highlights
-const juce::Colour knobBody (0xff2d3038);
-const juce::Colour knobTrack (0xff3a3e47);
-const juce::Colour warn (0xffe8575a);
-const juce::Colour led (0xff5ee07f);        // sound LEDs
+inline juce::Colour bg (0xff141519);
+inline juce::Colour panel (0xff1f2126);
+inline juce::Colour panelHi (0xff272a31);
+inline juce::Colour panelLo (0xff191a1e);
+inline juce::Colour border (0xff30333b);
+inline juce::Colour text (0xffdfe1e6);
+inline juce::Colour textDim (0xff8b8f99);
+inline juce::Colour textFaint (0xff5c606a);
+inline juce::Colour accent (0xff2fc6b8);     // values, active controls
+inline juce::Colour accentDim (0xff1d7c74);
+inline juce::Colour gold (0xfff0b44c);       // brand, highlights
+inline juce::Colour knobBody (0xff2d3038);
+inline juce::Colour knobTrack (0xff3a3e47);
+inline juce::Colour warn (0xffe8575a);
+inline juce::Colour led (0xff5ee07f);        // sound LEDs
 
 // Modulation source groups.
-const juce::Colour modKeyboard (0xffe264a8);
-const juce::Colour modEnv (0xfff08c4c);
-const juce::Colour modLfo (0xffe8d05a);
-const juce::Colour modFunc (0xff6fcf6b);
-const juce::Colour modRandom (0xff9b80f2);
-const juce::Colour modComb (0xffea5d5f);
-const juce::Colour modMacro (0xff4cb8e8);
+inline juce::Colour modKeyboard (0xffe264a8);
+inline juce::Colour modEnv (0xfff08c4c);
+inline juce::Colour modLfo (0xffe8d05a);
+inline juce::Colour modFunc (0xff6fcf6b);
+inline juce::Colour modRandom (0xff9b80f2);
+inline juce::Colour modComb (0xffea5d5f);
+inline juce::Colour modMacro (0xff4cb8e8);
 } // namespace col
 
 juce::Colour sourceColour (int source);
+
+// Appearance options (main menu > Appearance), shared by every instance, saved in Settings.xml.
+// Each is -1..1, 0 = as designed.
+struct Appearance
+{
+    float background = 0.0f; // panel / background brightness
+    float text = 0.0f;       // font brightness
+    float accent = 0.0f;     // saturation of the accent and source colours
+};
+Appearance currentAppearance();
+Appearance savedAppearance();           // from Settings.xml
+void saveAppearance (const Appearance&);
+// Recomputes the palette. Colours already handed to components (colour ids, ColourHolder
+// members) under `root` are moved to the new palette, and the LookAndFeel is updated.
+void applyAppearance (const Appearance&, juce::Component* root = nullptr);
+
+// A component that keeps palette colours in members: applyAppearance remaps them.
+struct ColourHolder
+{
+    virtual ~ColourHolder() = default;
+    virtual void remapColours (const std::function<juce::Colour (juce::Colour)>& map) = 0;
+};
+
+// Editor settings shared by all instances (Documents/Church Synth/Settings.xml).
+double uiSetting (const juce::String& name, double defaultValue);
+void setUiSetting (const juce::String& name, double value);
 
 juce::Font font (float height, bool bold = false);
 
@@ -63,6 +92,7 @@ public:
     void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int x, int y, int w, int h, bool vertical, int thumbStart,
                         int thumbSize, bool over, bool down) override;
     int getDefaultScrollbarWidth() override { return 8; }
+    void applyColours(); // from the current palette
 
 private:
     juce::Typeface::Ptr regular, bold;

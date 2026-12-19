@@ -37,14 +37,39 @@ static int snapshotEditor (ChurchSynthProcessor& p, const juce::File& dir)
     if (ed == nullptr)
         return 1;
     ed->setSize (1280, 800);
+    juce::Image lastShot;
     auto shot = [&] (const juce::String& name) {
         const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        lastShot = img;
         juce::FileOutputStream out (dir.getChildFile ("ui_" + name + ".png"));
         out.setPosition (0);
         out.truncate();
         juce::PNGImageFormat().writeImageToStream (img, out);
     };
     ed->showView (0, 1, 0); shot ("synth_engine1_env");
+    const auto firstShot = lastShot.createCopy();
+    // v0.9 Appearance options: dim / light, then back to the design (must match pixel for pixel).
+    ed->setAppearanceForTest (-0.6f, -0.3f, -0.7f);
+    shot ("appearance_dim");
+    ed->setAppearanceForTest (0.8f, 0.4f, 0.6f);
+    shot ("appearance_light");
+    ed->setAppearanceForTest (0.0f, 0.0f, 0.0f);
+    ed->showView (0, 1, 0);
+    shot ("appearance_reset");
+    {
+        int diff = 0;
+        for (int y = 0; y < firstShot.getHeight(); y += 2)
+            for (int x = 0; x < firstShot.getWidth(); x += 2)
+                diff += firstShot.getPixelAt (x, y) != lastShot.getPixelAt (x, y) ? 1 : 0;
+        std::printf ("appearance round trip: %d pixels differ\n", diff);
+        expect (diff < 50, "appearance: back to 0 restores every colour");
+    }
+    // v0.9 ADSR bars.
+    ed->setEnvViewForTest (true);
+    ed->showView (0, 1, 0);
+    shot ("env_bars");
+    ed->setEnvViewForTest (false);
+    ed->showView (0, 1, 0);
     ed->showView (0, 2, 1); shot ("synth_engine2_lfo");
     ed->showView (0, 3, 2); shot ("synth_utility_func");
     ed->showView (0, 4, 0); shot ("synth_random");
@@ -112,6 +137,10 @@ static int snapshotEditor (ChurchSynthProcessor& p, const juce::File& dir)
         run (5, { 48 }, false);
         run (40, { 55, 60, 64 }, false);
         shot ("live_synth_env");
+        ed->setEnvViewForTest (true);
+        run (2, {}, false);
+        shot ("live_env_bars");
+        ed->setEnvViewForTest (false);
         ed->showView (0, 2, 2);
         run (20, {}, false);
         shot ("live_lfo_utility");
@@ -182,6 +211,41 @@ static int snapshotEditor (ChurchSynthProcessor& p, const juce::File& dir)
             }
             shot ("live_wheels_range");
             ed->openModWheelsForTest ("", -1); // closes
+            // v0.9: the cutoff knob's arc and the filter curve follow the modulation (LFO 1 added so it moves).
+            {
+                auto r3 = p.getRoutes();
+                if (r3.count < cs::kMaxRoutes)
+                    r3.routes[r3.count++] = { cs::SrcLfo1, cut, 0.4f, -1, 1.0f };
+                p.setRoutes (r3);
+                run (6, {}, false);
+                const float lp = ed->liveKnobForTest ("f1_cutoff");
+                std::printf ("live cutoff position: %.3f, filter live: %d\n", lp, ed->filterLiveForTest (0) ? 1 : 0);
+                expect (lp >= 0.0f, "live modulation: the cutoff knob follows its routes");
+                expect (ed->filterLiveForTest (0), "live modulation: the filter curve follows its routes");
+                shot ("live_mod_animation");
+                // Quick connect on the resonance: the +, the panel, a slider moved, then back to 0 (removed).
+                const int reso = cs::findModDest ("f1_reso");
+                auto amountAt = [&p] (int src, int d) {
+                    const auto rr = p.getRoutes();
+                    for (int i = 0; i < rr.count; ++i)
+                        if (rr.routes[i].source == src && rr.routes[i].dest == d)
+                            return rr.routes[i].amount;
+                    return -99.0f;
+                };
+                expect (ed->quickConnectForTest ("f1_reso", false), "quick connect: + beside the resonance knob");
+                run (1, {}, false);
+                shot ("live_quick_plus");
+                ed->quickConnectForTest ("f1_reso", true);
+                ed->quickConnectSetForTest (cs::SrcLfo1, 0.35f);
+                ed->quickConnectSetForTest (cs::SrcEnv3, -0.2f);
+                expect (std::abs (amountAt (cs::SrcLfo1, reso) - 0.35f) < 1.0e-4f, "quick connect: slider makes the route");
+                run (3, {}, false);
+                shot ("live_quick_panel");
+                ed->quickConnectSetForTest (cs::SrcLfo1, 0.0f);
+                ed->quickConnectSetForTest (cs::SrcEnv3, 0.0f);
+                expect (amountAt (cs::SrcLfo1, reso) < -98.0f && amountAt (cs::SrcEnv3, reso) < -98.0f, "quick connect: back to 0 removes the route");
+                ed->quickConnectForTest ("", false);
+            }
             if (auto* prm = p.apvts.getParameter ("f1_cutoff"))
                 prm->setValueNotifyingHost (prm->convertTo0to1 (oldCut));
             run (25, { 48, 52, 55 }, true);

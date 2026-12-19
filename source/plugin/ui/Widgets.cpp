@@ -39,9 +39,13 @@ bool UiContext::sourceBipolar (int s) const
 
 float UiContext::modulatedValue (const juce::String& id) const
 {
+    return modulatedValue (cs::findModDest (id.toStdString()), id);
+}
+
+float UiContext::modulatedValue (int d, const juce::String& id) const
+{
     const float base = value (id);
-    const int d = cs::findModDest (id.toStdString());
-    if (d < 0)
+    if (d < 0 || d >= (int) cs::modDestinations().size())
         return base;
     const auto& md = cs::modDestinations()[(size_t) d];
     float n = md.toNorm (base);
@@ -57,6 +61,14 @@ float UiContext::modulatedValue (const juce::String& id) const
             any = true;
         }
     return any ? md.fromNorm (juce::jlimit (0.0f, 1.0f, n)) : base;
+}
+
+bool UiContext::hasRouteTo (int d) const noexcept
+{
+    for (int i = 0; i < cached.count; ++i)
+        if (cached.routes[i].dest == d)
+            return true;
+    return false;
 }
 
 void UiContext::refreshRoutes()
@@ -210,6 +222,7 @@ Knob::Knob (UiContext& c, const juce::String& id, const juce::String& l) : ctx (
     slider.setVelocityBasedMode (false);
     slider.addMouseListener (this, false);
     slider.setPopupMenuEnabled (false);
+    slider.octaveSnap = id.endsWith ("coarse") && pdef != nullptr && pdef->unit != "%"; // Shift = octaves
     addAndMakeVisible (slider);
     att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (ctx.proc.apvts, id, slider);
     if (pdef != nullptr)
@@ -224,12 +237,36 @@ Knob::Knob (UiContext& c, const juce::String& id, const juce::String& l) : ctx (
                                             : "  (right-click for MIDI learn)"));
 
     ctx.addChangeListener (this);
+    if (dest >= 0)
+        ctx.addLive (this);
     changeListenerCallback (nullptr);
 }
 
 Knob::~Knob()
 {
+    ctx.removeLive (this);
     ctx.removeChangeListener (this);
+}
+
+// Live modulation: the value arc / bar follows what the routes do to it right now (newest
+// voice), while the coloured rings keep showing the connections from the set value.
+void Knob::liveTick()
+{
+    float lp = -1.0f;
+    if (ctx.hasRouteTo (dest) && ! slider.isMouseButtonDown() && ! barDragging && isVisible() && visibleInEditor (*this))
+        lp = juce::jlimit (0.0f, 1.0f, (float) slider.valueToProportionOfLength (ctx.modulatedValue (dest, paramId)));
+    const float base = (float) slider.valueToProportionOfLength (slider.getValue());
+    if (lp >= 0.0f && std::abs (lp - base) < 0.002f)
+        lp = base; // at rest: same as the set value
+    if (std::abs (lp - livePos) < 0.002f)
+        return;
+    livePos = lp;
+    if (lp < 0.0f)
+        slider.getProperties().remove ("livePos");
+    else
+        slider.getProperties().set ("livePos", lp);
+    repaint();
+    slider.repaint();
 }
 
 void Knob::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -248,9 +285,26 @@ void Knob::setDrawbar (juce::Colour headColour)
     resized();
 }
 
+void Knob::setFader (juce::Colour fillColour)
+{
+    fader = true;
+    barHead = fillColour;
+    slider.setVisible (false); // keeps the attachment; this component draws and drags the fader
+    if (auto* p = ctx.param (paramId))
+        barAtt = std::make_unique<juce::ParameterAttachment> (*p, [this] (float) { repaint(); });
+    setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    resized();
+}
+
 juce::Rectangle<float> Knob::barTrack() const
 {
     auto r = getLocalBounds().toFloat();
+    if (fader)
+    {
+        r.removeFromTop (4.0f);
+        r.removeFromBottom (17.0f); // label / value
+        return r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 16.0f), r.getHeight());
+    }
     r.removeFromTop (16.0f);    // footage label
     r.removeFromBottom (15.0f); // value
     return r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 22.0f), r.getHeight());
@@ -258,14 +312,14 @@ juce::Rectangle<float> Knob::barTrack() const
 
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
-    if (! drawbar || e.eventComponent != this)
+    if (! isVertical() || e.eventComponent != this)
         return;
     if (e.mods.isPopupMenu())
     {
         showContextMenu (ctx, paramId, this);
         return;
     }
-    barStart = (float) slider.getValue();
+    barStart = fader ? (float) slider.valueToProportionOfLength (slider.getValue()) : (float) slider.getValue();
     barDragging = true;
     if (barAtt != nullptr)
         barAtt->beginGesture();
@@ -274,8 +328,15 @@ void Knob::mouseDown (const juce::MouseEvent& e)
 
 void Knob::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! drawbar || ! barDragging || barAtt == nullptr || e.eventComponent != this)
+    if (! isVertical() || ! barDragging || barAtt == nullptr || e.eventComponent != this)
         return;
+    if (fader)
+    {
+        const float perPixel = 1.0f / juce::jmax (60.0f, barTrack().getHeight() * 1.2f);
+        const float prop = juce::jlimit (0.0f, 1.0f, barStart - (float) e.getDistanceFromDragStartY() * perPixel * (e.mods.isShiftDown() ? 0.2f : 1.0f));
+        barAtt->setValueAsPartOfGesture ((float) slider.proportionOfLengthToValue (prop));
+        return;
+    }
     const float range = pdef != nullptr ? pdef->max - pdef->min : 8.0f;
     const float perPixel = range / juce::jmax (40.0f, barTrack().getHeight() * 0.85f);
     float v = barStart + (float) e.getDistanceFromDragStartY() * perPixel * (e.mods.isShiftDown() ? 0.25f : 1.0f);
@@ -287,7 +348,7 @@ void Knob::mouseDrag (const juce::MouseEvent& e)
 
 void Knob::mouseUp (const juce::MouseEvent& e)
 {
-    if (! drawbar || ! barDragging || e.eventComponent != this)
+    if (! isVertical() || ! barDragging || e.eventComponent != this)
         return;
     barDragging = false;
     if (barAtt != nullptr)
@@ -297,13 +358,13 @@ void Knob::mouseUp (const juce::MouseEvent& e)
 
 void Knob::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (drawbar && e.eventComponent == this && barAtt != nullptr && pdef != nullptr)
+    if (isVertical() && e.eventComponent == this && barAtt != nullptr && pdef != nullptr)
         barAtt->setValueAsCompleteGesture (pdef->def);
 }
 
 juce::Rectangle<float> Knob::dialBounds() const
 {
-    if (drawbar)
+    if (isVertical())
         return barTrack();
     auto r = getLocalBounds().toFloat();
     const float labelH = label.isEmpty() ? 0.0f : 15.0f;
@@ -329,13 +390,50 @@ juce::String Knob::textFor (float v) const
     return pdef != nullptr ? formatValue (*pdef, v) : juce::String (v, 2);
 }
 
+void Knob::paintFader (juce::Graphics& g)
+{
+    const auto track = barTrack();
+    const float base = (float) slider.valueToProportionOfLength (slider.getValue());
+    const float shown = livePos >= 0.0f ? livePos : base;
+    g.setColour (col::panelLo);
+    g.fillRoundedRectangle (track, 4.0f);
+    g.setColour (col::border);
+    g.drawRoundedRectangle (track, 4.0f, 1.0f);
+    const auto inner = track.reduced (3.0f);
+    const float y = inner.getBottom() - shown * inner.getHeight();
+    auto fill = juce::Rectangle<float> (inner.getX(), y, inner.getWidth(), inner.getBottom() - y);
+    const auto c = isEnabled() ? barHead : col::textFaint;
+    g.setColour (c.withAlpha (hover || barDragging ? 0.95f : 0.8f));
+    g.fillRoundedRectangle (fill, 2.0f);
+    // The cap: a bright line at the value (the set value gets a notch when modulation moves the bar).
+    g.setColour (col::text);
+    g.fillRoundedRectangle (juce::Rectangle<float> (track.getX() - 1.0f, y - 1.5f, track.getWidth() + 2.0f, 3.0f), 1.5f);
+    if (livePos >= 0.0f)
+    {
+        const float by = inner.getBottom() - base * inner.getHeight();
+        g.setColour (col::text.withAlpha (0.6f));
+        g.drawHorizontalLine ((int) by, track.getX() - 4.0f, track.getX() - 1.0f);
+        g.drawHorizontalLine ((int) by, track.getRight() + 1.0f, track.getRight() + 4.0f);
+    }
+    auto text = getLocalBounds().removeFromBottom (15);
+    const bool showValue = hover || barDragging;
+    g.setColour (showValue ? col::text : col::textDim);
+    g.setFont (font (11.0f));
+    g.drawFittedText (showValue ? valueText() : label, text.expanded (6, 0), juce::Justification::centred, 1, 0.8f);
+}
+
 void Knob::paint (juce::Graphics& g)
 {
+    if (fader)
+    {
+        paintFader (g);
+        return;
+    }
     if (drawbar)
     {
         const auto track = barTrack();
         const float range = pdef != nullptr ? pdef->max - pdef->min : 8.0f;
-        const float v = juce::jlimit (0.0f, 1.0f, (float) slider.getValue() / juce::jmax (1.0f, range));
+        const float v = livePos >= 0.0f ? livePos : juce::jlimit (0.0f, 1.0f, (float) slider.getValue() / juce::jmax (1.0f, range));
         // Footage above, the slot, then the bar pulled out from the top with its head.
         g.setColour (hover || barDragging ? col::text : col::textDim);
         g.setFont (font (11.0f, true));
@@ -395,6 +493,32 @@ void Knob::paintOverChildren (juce::Graphics& g)
 {
     if (dest < 0)
         return;
+    if (fader)
+    {
+        // Modulation as coloured lines beside the fader, from the set value by the route amount.
+        const auto t = dialBounds();
+        const auto inner = t.reduced (3.0f);
+        const float v = (float) slider.valueToProportionOfLength (slider.getValue());
+        if (ctx.draggingSource >= 0)
+        {
+            const auto sc = sourceColour (ctx.draggingSource);
+            g.setColour (sc.withAlpha (dropHover ? 0.22f : 0.08f));
+            g.fillRoundedRectangle (t.expanded (4.0f, 3.0f), 4.0f);
+            g.setColour (sc.withAlpha (dropHover ? 1.0f : 0.6f));
+            g.drawRoundedRectangle (t.expanded (4.0f, 3.0f), 4.0f, dropHover ? 2.5f : 1.5f);
+        }
+        float x = t.getRight() + 3.0f;
+        for (const auto& m : ctx.routesTo (dest))
+        {
+            const float y0 = inner.getBottom() - v * inner.getHeight();
+            const float y1 = inner.getBottom() - juce::jlimit (0.0f, 1.0f, v + m.second) * inner.getHeight();
+            const bool sel = m.first == ctx.selectedSource;
+            g.setColour (sourceColour (m.first).withAlpha (ctx.selectedSource < 0 || sel ? 1.0f : 0.35f));
+            g.fillRect (juce::Rectangle<float> (x, juce::jmin (y0, y1), sel ? 3.0f : 2.0f, juce::jmax (2.0f, std::abs (y1 - y0))));
+            x += 3.0f;
+        }
+        return;
+    }
     if (drawbar)
     {
         // Modulation as coloured lines beside the slot, from the bar's level by the route amount.
@@ -459,7 +583,7 @@ void Knob::itemDropped (const SourceDetails& s)
     dropHover = false;
     const int src = s.description.toString().fromFirstOccurrenceOf ("modsrc:", false, false).getIntValue();
     if (! ctx.hasRoute (src, dest))
-        ctx.setRouteAmount (src, dest, 0.0f); // starts at 0: drag its wheel to set the amount
+        ctx.setRouteAmount (src, dest, UiContext::kNewRouteAmount); // starts at +20 %: drag its wheel to change it
     ctx.setDraggingSource (-1);
     repaint();
     if (ctx.openWheels)

@@ -6,7 +6,7 @@
 // lines go and the panel shows the source, the amount and the range it sweeps in real
 // units ("Env 2  +30 %  /  629 Hz -> 5.27 kHz"). Drag a wheel up/down to change the
 // amount (Shift = fine), mouse wheel to nudge, double-click or right-click to remove.
-// Dropping a source on a knob opens it straight away on the new (0 %) connection.
+// Dropping a source on a knob opens it straight away on the new connection (it starts at +20 %).
 
 #include "Widgets.h"
 

@@ -69,6 +69,12 @@ public:
     void setDraggingSourceForTest (int src); // targets light up as if the source were being dragged
     juce::String openModWheelsForTest (const juce::String& paramId, int activeSource); // returns the range text
     bool modWheelsMenuForTest (int src, int item); // 1 remove, 2 zero, 3 invert
+    bool quickConnectForTest (const juce::String& paramId, bool openPanel); // "" hides
+    void quickConnectSetForTest (int src, float amount); // a quick-connect slider moved to amount and released
+    float liveKnobForTest (const juce::String& paramId);  // the knob's live (modulated) position, -1 = not moving
+    bool filterLiveForTest (int filter);                  // the filter curve follows its modulation
+    void setEnvViewForTest (bool bars);                   // ADSR knobs / bars
+    void setAppearanceForTest (float background, float text, float accent);
 
     void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails&) override;
     void dragOperationEnded (const juce::DragAndDropTarget::SourceDetails&) override;

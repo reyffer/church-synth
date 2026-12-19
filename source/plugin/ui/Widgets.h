@@ -24,6 +24,13 @@ struct ModTarget
     virtual juce::String modValueText (float realValue) const = 0; // in the control's own units
 };
 
+// Something redrawn with live modulation (knob arcs, filter curves): called ~30 Hz by the editor.
+struct LiveListener
+{
+    virtual ~LiveListener() = default;
+    virtual void liveTick() = 0;
+};
+
 class UiContext final : public juce::ChangeBroadcaster
 {
 public:
@@ -47,10 +54,19 @@ public:
     float sourceValue (int src) const noexcept;
     bool sourceBipolar (int src) const;
     float modulatedValue (const juce::String& id) const;
+    float modulatedValue (int dest, const juce::String& id) const; // same, destination already known
+    bool hasRouteTo (int dest) const noexcept;
+
+    // Live redraws (see LiveListener); the editor calls liveTick() from its timer.
+    void addLive (LiveListener* l) { live.add (l); }
+    void removeLive (LiveListener* l) { live.remove (l); }
+    void liveTick() { live.call ([] (LiveListener& l) { l.liveTick(); }); }
 
     // The knob last clicked (its destination): the sources modulating it light up in the strip.
     int focusedDest = -1;
     void focusDest (int d) { if (d != focusedDest) { focusedDest = d; sendChangeMessage(); } }
+
+    static constexpr float kNewRouteAmount = 0.2f; // a dropped source starts at +20 % (0 confused players)
 
     void refreshRoutes(); // re-read from the processor (call when it may have changed)
     const cs::ModRouting& routes() const noexcept { return cached; }
@@ -72,18 +88,35 @@ public:
 
 private:
     cs::ModRouting cached;
+    juce::ListenerList<LiveListener> live;
 };
 
 juce::String formatValue (const cs::ParamDef& d, float v);
+
+// The knob's dial. Coarse knobs: Shift while dragging snaps to octaves (0, +-12, +-24...).
+class KnobSlider final : public juce::Slider
+{
+public:
+    bool octaveSnap = false;
+    double snapValue (double v, DragMode mode) override
+    {
+        if (octaveSnap && mode != notDragging && juce::ModifierKeys::currentModifiers.isShiftDown())
+            return juce::jlimit (getMinimum(), getMaximum(), 12.0 * std::round (v / 12.0));
+        return v;
+    }
+};
 
 // ---------------------------------------------------------------------------
 class Knob : public juce::Component,
              public juce::DragAndDropTarget,
              public juce::SettableTooltipClient,
              public ModTarget,
-             private juce::ChangeListener
+             private juce::ChangeListener,
+             private LiveListener,
+             public ColourHolder
 {
 public:
+    void remapColours (const std::function<juce::Colour (juce::Colour)>& m) override { barHead = m (barHead); }
     Knob (UiContext& ctx, const juce::String& paramId, const juce::String& label = {});
     ~Knob() override;
 
@@ -94,6 +127,12 @@ public:
     // whole steps; Shift = fine). The label (footage) is drawn above it.
     void setDrawbar (juce::Colour headColour);
     bool isDrawbar() const noexcept { return drawbar; }
+    // Fader look (ADSR bars): a vertical bar filled from the bottom, label below.
+    // Drag up/down (Shift = fine), double-click = default. Modulation works as on a knob.
+    void setFader (juce::Colour fillColour);
+    bool isFader() const noexcept { return fader; }
+    bool isVertical() const noexcept { return drawbar || fader; }
+    float livePosition() const noexcept { return livePos; } // modulated position 0..1, or -1 (tests)
     const juce::String& getParamId() const noexcept { return paramId; }
     int getDest() const noexcept { return dest; } // modulation destination, or -1
     juce::Rectangle<float> getDialBounds() const { return dialBounds(); }
@@ -127,15 +166,18 @@ private:
     juce::String paramId, label;
     const cs::ParamDef* pdef = nullptr;
     int dest = -1;
-    juce::Slider slider;
+    KnobSlider slider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
     std::function<juce::String (float)> formatter;
     bool hover = false, dropHover = false;
-    bool drawbar = false, barDragging = false;
+    bool drawbar = false, fader = false, barDragging = false;
     juce::Colour barHead;
     float barStart = 0.0f;
     std::unique_ptr<juce::ParameterAttachment> barAtt;
-    juce::Rectangle<float> barTrack() const; // drawbar mode: the slot the bar slides in
+    juce::Rectangle<float> barTrack() const; // drawbar / fader mode: the slot the bar slides in
+    float livePos = -1.0f; // live modulated position (0..1) or -1 when not modulated / being dragged
+    void liveTick() override;
+    void paintFader (juce::Graphics&);
 
     juce::Rectangle<float> dialBounds() const;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -143,9 +185,10 @@ private:
 };
 
 // Menu pill for a choice parameter (blue text on a dark pill, click for the menu).
-class Pill : public juce::Component, public juce::SettableTooltipClient
+class Pill : public juce::Component, public juce::SettableTooltipClient, public ColourHolder
 {
 public:
+    void remapColours (const std::function<juce::Colour (juce::Colour)>& m) override { textColour = m (textColour); }
     Pill (UiContext& ctx, const juce::String& paramId);
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -170,9 +213,10 @@ private:
 };
 
 // Bool parameter as a power icon, a lit text pill or a check box.
-class Toggle : public juce::Component, public juce::SettableTooltipClient
+class Toggle : public juce::Component, public juce::SettableTooltipClient, public ColourHolder
 {
 public:
+    void remapColours (const std::function<juce::Colour (juce::Colour)>& m) override { onColour = m (onColour); }
     enum Style { Power, TextPill, Check };
     Toggle (UiContext& ctx, const juce::String& paramId, Style style, const juce::String& text = {});
     void paint (juce::Graphics&) override;
@@ -210,9 +254,10 @@ private:
 };
 
 // Small text button with an optional lit state (not a parameter).
-class FlatButton : public juce::Component, public juce::SettableTooltipClient
+class FlatButton : public juce::Component, public juce::SettableTooltipClient, public ColourHolder
 {
 public:
+    void remapColours (const std::function<juce::Colour (juce::Colour)>& m) override { litColour = m (litColour); }
     explicit FlatButton (const juce::String& t = {}) : text (t) {}
     void paint (juce::Graphics&) override;
     void mouseUp (const juce::MouseEvent& e) override

@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/QuickConnect.h"
 #include "ui/ModWheels.h"
 #include "ui/Help.h"
 #include "PresetManager.h"
@@ -203,24 +204,126 @@ namespace
 constexpr int kW = 1280, kH = 800;
 int openEditors = 0; // message thread only
 
-juce::File settingsFile() { return PresetManager::rootFolder().getChildFile ("Settings.xml"); }
-
 float loadScale()
 {
-    if (auto xml = juce::XmlDocument::parse (settingsFile()))
-        return (float) juce::jlimit (0.6, 2.0, xml->getDoubleAttribute ("uiScale", 1.0));
-    return 1.0f;
+    return (float) juce::jlimit (0.6, 2.0, ui::uiSetting ("uiScale", 1.0));
 }
 
 void saveScale (float s)
 {
-    PresetManager::rootFolder().createDirectory();
-    juce::XmlElement x ("ChurchSynthSettings");
-    if (auto old = juce::XmlDocument::parse (settingsFile()))
-        x = *old;
-    x.setAttribute ("uiScale", s);
-    x.writeTo (settingsFile());
+    ui::setUiSetting ("uiScale", s);
 }
+
+// Main menu > Appearance: background / text brightness and accent saturation, live.
+// Shared by every Church Synth window and remembered.
+class AppearancePanel final : public juce::Component
+{
+public:
+    std::function<void (const ui::Appearance&)> onChange;
+    std::function<void()> onClose;
+
+    AppearancePanel()
+    {
+        const char* tips[3] = { "Background brightness: darker or lighter panels",
+                                "Text brightness: dimmer or brighter labels and values",
+                                "Accent saturation: calmer or more vivid colours (values, sources, highlights)" };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto& sl = sliders[i];
+            sl.setSliderStyle (juce::Slider::LinearHorizontal);
+            sl.setRange (-100.0, 100.0, 1.0);
+            sl.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 20);
+            sl.setTextValueSuffix (" %");
+            sl.setDoubleClickReturnValue (true, 0.0);
+            sl.setTooltip (tips[i]);
+            sl.onValueChange = [this] { if (! loading && onChange) onChange (value()); };
+            sl.onDragEnd = [this] { ui::saveAppearance (value()); };
+            addAndMakeVisible (sl);
+        }
+        reset.onClick = [this] {
+            set ({});
+            if (onChange)
+                onChange ({});
+            ui::saveAppearance ({});
+        };
+        done.onClick = [this] { close(); };
+        addAndMakeVisible (reset);
+        addAndMakeVisible (done);
+    }
+
+    void set (const ui::Appearance& a)
+    {
+        loading = true;
+        sliders[0].setValue (std::round (a.background * 100.0f), juce::dontSendNotification);
+        sliders[1].setValue (std::round (a.text * 100.0f), juce::dontSendNotification);
+        sliders[2].setValue (std::round (a.accent * 100.0f), juce::dontSendNotification);
+        loading = false;
+    }
+
+    ui::Appearance value() const
+    {
+        return { (float) sliders[0].getValue() / 100.0f, (float) sliders[1].getValue() / 100.0f, (float) sliders[2].getValue() / 100.0f };
+    }
+
+    void close()
+    {
+        ui::saveAppearance (value());
+        setVisible (false);
+        if (onClose)
+            onClose();
+    }
+
+    juce::Rectangle<int> box() const { return getLocalBounds().withSizeKeepingCentre (420, 214); }
+
+    void resized() override
+    {
+        auto b = box().reduced (18, 0);
+        b.removeFromTop (44);
+        for (auto& sl : sliders)
+        {
+            auto row = b.removeFromTop (38);
+            row.removeFromLeft (150);
+            sl.setBounds (row.reduced (0, 8));
+        }
+        auto bottom = box().reduced (18, 14).removeFromBottom (26);
+        done.setBounds (bottom.removeFromRight (80));
+        bottom.removeFromRight (8);
+        reset.setBounds (bottom.removeFromRight (80));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colours::black.withAlpha (0.45f));
+        const auto b = box().toFloat();
+        g.setColour (ui::col::panelHi);
+        g.fillRoundedRectangle (b, 8.0f);
+        g.setColour (ui::col::border);
+        g.drawRoundedRectangle (b.reduced (0.5f), 8.0f, 1.0f);
+        ui::drawSectionTitle (g, box().reduced (18, 0).removeFromTop (36), "Appearance", ui::col::gold);
+        const char* names[3] = { "Background brightness", "Text brightness", "Accent saturation" };
+        g.setFont (ui::font (12.0f));
+        g.setColour (ui::col::text);
+        auto rows = box().reduced (18, 0);
+        rows.removeFromTop (44);
+        for (auto* n : names)
+            g.drawText (n, rows.removeFromTop (38).removeFromLeft (150), juce::Justification::centredLeft);
+        g.setColour (ui::col::textFaint);
+        g.setFont (ui::font (10.5f));
+        g.drawText ("Double-click a slider for 0 %. Applies to every window.",
+                    box().reduced (18, 14).removeFromBottom (26).withTrimmedRight (176), juce::Justification::centredLeft, true);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! box().contains (e.getPosition()))
+            close();
+    }
+
+private:
+    juce::Slider sliders[3];
+    juce::TextButton reset { "Reset" }, done { "Done" };
+    bool loading = false;
+};
 } // namespace
 
 // Mod section helpers drawn over the whole editor (never takes the mouse): faded lines
@@ -273,17 +376,25 @@ class ChurchSynthEditor::Root final : public juce::Component
 {
 public:
     explicit Root (ui::UiContext& c)
-        : ctx (c), top (c), synth (c), fx (c), seq (c), strip (c), tabs (c), footer (c), browser (c), wheels (c)
+        : ctx (c), top (c), synth (c), fx (c), seq (c), strip (c), tabs (c), footer (c), browser (c), wheels (c), quick (c)
     {
         for (auto* comp : std::initializer_list<juce::Component*> { &top, &synth, &fx, &seq, &strip, &tabs, &footer })
             addAndMakeVisible (comp);
         addChildComponent (browser);
         addAndMakeVisible (linkOverlay);
         addAndMakeVisible (wheels);
+        addAndMakeVisible (quick);
+        addChildComponent (appearance);
+        appearance.onChange = [this] (const ui::Appearance& a) { ui::applyAppearance (a, this); };
+        appearance.onClose = [this] { repaint(); };
+        quick.blocked = [this] {
+            auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this);
+            return browser.isVisible() || appearance.isVisible() || ctx.draggingSource >= 0 || (dnd != nullptr && dnd->isDragAndDropActive());
+        };
         wheels.tileBounds = [this] (int s) { return getLocalArea (&strip, strip.tileBounds (s)).toFloat(); };
         wheels.blocked = [this] {
             auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this);
-            return browser.isVisible() || ctx.draggingSource >= 0 || (dnd != nullptr && dnd->isDragAndDropActive());
+            return browser.isVisible() || appearance.isVisible() || ctx.draggingSource >= 0 || quick.isPanelOpen() || (dnd != nullptr && dnd->isDragAndDropActive());
         };
         ctx.openWheels = [this] (juce::Component& target, int src) { wheels.open (target, src); };
         fx.setVisible (false);
@@ -315,7 +426,11 @@ public:
         if (c == &wheels)
             text = "Mod wheels: hover one to see the range it sweeps; drag it up/down to change the amount (Shift = fine), "
                    "double-click to remove, right-click for more";
-        for (; c != nullptr && c != this && c != &wheels; c = c->getParentComponent())
+        if (c == &quick)
+            text = quick.isPanelOpen() ? "Quick connect: drag a slider up or down to connect that envelope, LFO, function or random source "
+                                         "(Shift = fine). Back to 0 or double-click removes it. Esc or the + closes the panel"
+                                       : "Quick connect: click to show a slider for every envelope, LFO, function and random source";
+        for (; c != nullptr && c != this && c != &wheels && c != &quick; c = c->getParentComponent())
         {
             const auto id = c->getProperties()["paramId"].toString();
             if (id.isNotEmpty())
@@ -343,20 +458,29 @@ public:
     {
         // A knob click lights up the sources modulating it; anything else clears that.
         // A click outside the mod wheels closes them (a click on their knob keeps them).
-        if (e.eventComponent == &wheels)
+        if (e.eventComponent == &wheels || e.eventComponent == &quick || appearance.isParentOf (e.eventComponent) || e.eventComponent == &appearance)
             return;
         ui::ModTarget* target = nullptr;
+        juce::Component* targetComp = nullptr;
         bool inStrip = false, onWheelTarget = false;
         for (auto* c = e.eventComponent; c != nullptr && c != this; c = c->getParentComponent())
         {
             if (target == nullptr)
                 if (auto* t = dynamic_cast<ui::ModTarget*> (c); t != nullptr && t->modDest() >= 0)
+                {
                     target = t;
+                    targetComp = c;
+                }
             inStrip = inStrip || c == &strip;
             onWheelTarget = onWheelTarget || c == wheels.getTarget();
         }
         if (wheels.isOpen() && ! onWheelTarget)
             wheels.dismiss();
+        // Quick connect: a "+" beside the clicked control (another click elsewhere hides it).
+        if (targetComp != nullptr && ! e.mods.isPopupMenu())
+            quick.showPlus (*targetComp);
+        else if (targetComp != quick.getTarget() || targetComp == nullptr)
+            quick.hide();
         ctx.focusDest (target != nullptr ? target->modDest() : -1);
         // Showing a source's links: a click on empty space (not a control or the strip) ends it.
         if (ctx.selectedSource < 0 || target != nullptr || inStrip)
@@ -466,6 +590,8 @@ public:
         browser.setBounds (0, 44, kW, kH - 44 - 28);
         linkOverlay.setBounds (getLocalBounds());
         wheels.setBounds (getLocalBounds());
+        quick.setBounds (getLocalBounds());
+        appearance.setBounds (getLocalBounds());
     }
 
     void paint (juce::Graphics& g) override { g.fillAll (ui::col::bg); }
@@ -490,10 +616,19 @@ public:
             browser.toFront (true);
             wheels.close();
             wheels.toFront (false);
+            quick.hide();
+            quick.toFront (false);
             browser.grabKeyboardFocus();
             updateLinks();
         }
         top.refresh();
+    }
+
+    void showAppearance()
+    {
+        appearance.set (ui::currentAppearance());
+        appearance.setVisible (true);
+        appearance.toFront (true);
     }
 
     void showRoutes()
@@ -518,7 +653,10 @@ public:
 
     void tick (bool slow)
     {
+        if (! browser.isVisible())
+            ctx.liveTick(); // knob arcs / filter curves follow their modulation
         updateLinks();
+        quick.tick();
         wheels.tick();
         top.tickMeter();
         strip.tick();
@@ -540,6 +678,8 @@ public:
     ui::PresetBrowser browser;
     ModLinksOverlay linkOverlay;
     ui::ModWheels wheels;
+    ui::QuickConnect quick;
+    AppearancePanel appearance;
 };
 
 ChurchSynthEditor::ChurchSynthEditor (ChurchSynthProcessor& p) : AudioProcessorEditor (p), proc (p), ctx (p)
@@ -547,6 +687,8 @@ ChurchSynthEditor::ChurchSynthEditor (ChurchSynthProcessor& p) : AudioProcessorE
     ++openEditors;
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf.get()); // menus and dialogs too
     setLookAndFeel (&lnf.get());
+    if (openEditors == 1) // the first window: the saved appearance (later ones share the palette)
+        ui::applyAppearance (ui::savedAppearance());
     root = std::make_unique<Root> (ctx);
     addAndMakeVisible (*root);
     root->top.onMenu = [this] { showMenu(); };
@@ -621,6 +763,16 @@ bool ChurchSynthEditor::keyPressed (const juce::KeyPress& k)
         proc.redo();
         return true;
     }
+    if (k == juce::KeyPress::escapeKey && root->appearance.isVisible())
+    {
+        root->appearance.close();
+        return true;
+    }
+    if (k == juce::KeyPress::escapeKey && root->quick.isPlusShown())
+    {
+        root->quick.hide();
+        return true;
+    }
     if (k == juce::KeyPress::escapeKey && root->wheels.isOpen())
     {
         root->wheels.dismiss();
@@ -678,7 +830,9 @@ void ChurchSynthEditor::setDraggingSourceForTest (int src)
     root->repaint();
 }
 
-juce::String ChurchSynthEditor::openModWheelsForTest (const juce::String& paramId, int activeSource)
+namespace
+{
+juce::Component* findTarget (juce::Component& root, const juce::String& paramId)
 {
     juce::Component* found = nullptr;
     std::function<void (juce::Component&)> walk = [&] (juce::Component& c) {
@@ -692,7 +846,72 @@ juce::String ChurchSynthEditor::openModWheelsForTest (const juce::String& paramI
                 walk (*ch);
         }
     };
+    walk (root);
+    return found;
+}
+} // namespace
+
+bool ChurchSynthEditor::quickConnectForTest (const juce::String& paramId, bool openPanel)
+{
+    auto* found = findTarget (*root, paramId);
+    if (found == nullptr)
+    {
+        root->quick.hide();
+        return false;
+    }
+    root->quick.showPlus (*found);
+    if (openPanel)
+        root->quick.openPanel();
+    root->quick.tick();
+    return true;
+}
+
+void ChurchSynthEditor::quickConnectSetForTest (int src, float amount)
+{
+    root->quick.setAmountForTest (src, amount);
+}
+
+float ChurchSynthEditor::liveKnobForTest (const juce::String& paramId)
+{
+    if (auto* k = dynamic_cast<ui::Knob*> (findTarget (*root, paramId)))
+        return k->livePosition();
+    return -2.0f;
+}
+
+bool ChurchSynthEditor::filterLiveForTest (int filter)
+{
+    bool live = false;
+    int n = 0;
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c) {
+        for (auto* ch : c.getChildren())
+        {
+            if (auto* f = dynamic_cast<ui::FilterDisplay*> (ch); f != nullptr && n++ == filter)
+                live = f->isLive();
+            walk (*ch);
+        }
+    };
     walk (*root);
+    return live;
+}
+
+void ChurchSynthEditor::setEnvViewForTest (bool bars)
+{
+    root->tabs.setEnvBars (bars);
+}
+
+void ChurchSynthEditor::setAppearanceForTest (float background, float text, float accent)
+{
+    const ui::Appearance a { background, text, accent };
+    ui::applyAppearance (a, root.get());
+    if (std::abs (background) + std::abs (text) + std::abs (accent) < 1.0e-6f)
+        root->appearance.setVisible (false);
+    else
+        root->showAppearance();
+}
+
+juce::String ChurchSynthEditor::openModWheelsForTest (const juce::String& paramId, int activeSource)
+{
+    auto* found = findTarget (*root, paramId);
     if (found == nullptr)
     {
         root->wheels.close();
@@ -746,6 +965,7 @@ void ChurchSynthEditor::showMenu()
     for (int pct : { 70, 85, 100, 115, 130, 150 })
         size.addItem (100 + pct, juce::String (pct) + " %", true, std::abs ((float) getWidth() / kW * 100.0f - (float) pct) < 2.0f);
     m.addSubMenu ("Window size", size);
+    m.addItem (8, "Appearance...");
     m.addSeparator();
     m.addItem (7, "About Church Synth");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&root->top), [this] (int r) {
@@ -762,6 +982,8 @@ void ChurchSynthEditor::showMenu()
         else if (r == 7)
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::NoIcon, "Church Synth",
                                                     "Church Synth " JucePlugin_VersionString "\nA lean hybrid synth for live worship.\n\nFont: Inter (SIL Open Font License).");
+        else if (r == 8)
+            root->showAppearance();
         else if (r > 100)
             setSize (juce::roundToInt (kW * (r - 100) / 100.0f), juce::roundToInt (kH * (r - 100) / 100.0f));
     });

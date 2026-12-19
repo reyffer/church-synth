@@ -189,31 +189,118 @@ public:
     void paint (juce::Graphics& g) override { paintCaptions (g); }
 };
 
+// "knobs | bars" switch on each envelope panel (v0.9). Shared by the three envelopes and
+// remembered in Settings.xml.
+class EnvViewSwitch final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    EnvViewSwitch()
+    {
+        setTooltip ("Envelope controls as knobs or as ADSR bars (remembered)");
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+    bool bars = false;
+    std::function<void (bool)> onChange;
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (col::panelLo);
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        auto left = r.withWidth (r.getWidth() * 0.5f), right = left.withX (left.getRight());
+        g.setColour (col::modEnv.withAlpha (0.85f));
+        g.fillRoundedRectangle (bars ? right : left, r.getHeight() * 0.5f);
+        g.setColour (col::border);
+        g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+        g.setFont (font (10.0f, true));
+        g.setColour (bars ? col::textDim : col::bg);
+        g.drawText ("knobs", left, juce::Justification::centred);
+        g.setColour (bars ? col::bg : col::textDim);
+        g.drawText ("bars", right, juce::Justification::centred);
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const bool b = e.x >= getWidth() / 2;
+        if (b != bars && onChange)
+            onChange (b);
+    }
+};
+
 class EnvelopesPage final : public ControlPanel
 {
 public:
     explicit EnvelopesPage (UiContext& c) : ControlPanel (c)
     {
         const char* names[3] = { "Env Amp", "Env 2", "Env 3" };
+        const char* stages[4] = { "_a", "_d", "_s", "_r" };
+        const char* labels[4] = { "Attack", "Decay", "Sustain", "Release" };
         for (int k = 0; k < 3; ++k)
         {
             const juce::String p = "env" + juce::String (k + 1);
             const int bx = 8 + k * 350;
             title ({ bx + 6, 6, 120, 16 }, names[k]);
+            auto& sw = add<EnvViewSwitch> ({ bx + 262, 6, 72, 16 });
+            sw.onChange = [this] (bool b) { setBars (b, true); };
+            switches[k] = &sw;
             displays[k] = &add<EnvDisplay> ({ bx + 4, 26, 330, 84 }, ctx, p, col::modEnv);
-            for (auto* kn : { &knob (p + "_a", "Attack", { bx, 114, 60, 66 }), &knob (p + "_d", "Decay", { bx + 64, 114, 60, 66 }),
-                              &knob (p + "_s", "Sustain", { bx + 128, 114, 60, 66 }), &knob (p + "_r", "Release", { bx + 192, 114, 60, 66 }),
-                              &knob (p + "_acurve", "Att Curve", { bx, 178, 60, 60 }), &knob (p + "_dcurve", "Dec Curve", { bx + 64, 178, 60, 60 }) })
+            for (int i = 0; i < 4; ++i)
+            {
+                auto& kn = knob (p + stages[i], labels[i], { bx + i * 64, 114, 60, 66 });
+                kn.setValueColour (col::modEnv);
+                knobSet[k][i] = &kn;
+                auto& bar = knob (p + stages[i], labels[i], { bx + 2 + i * 42, 112, 40, 128 });
+                bar.setFader (col::modEnv);
+                bar.setVisible (false);
+                barSet[k][i] = &bar;
+            }
+            curves[k][0] = &knob (p + "_acurve", "Att Curve", { bx, 178, 60, 60 });
+            curves[k][1] = &knob (p + "_dcurve", "Dec Curve", { bx + 64, 178, 60, 60 });
+            for (auto* kn : curves[k])
                 kn->setValueColour (col::modEnv);
-            toggle (p + "_link", Toggle::TextPill, "link", { bx + 258, 132, 44, 16 }).setTooltip ("Release uses the Decay time");
-            toggle (p + "_adr", Toggle::TextPill, "ADR", { bx + 258, 154, 44, 16 }).setTooltip ("ADR mode: no sustain stage");
+            link[k] = &toggle (p + "_link", Toggle::TextPill, "link", { bx + 258, 132, 44, 16 });
+            link[k]->setTooltip ("Release uses the Decay time");
+            adr[k] = &toggle (p + "_adr", Toggle::TextPill, "ADR", { bx + 258, 154, 44, 16 });
+            adr[k]->setTooltip ("ADR mode: no sustain stage");
             if (k > 0)
             {
+                retrigCaption[k] = (int) captions.size();
                 caption ({ bx + 128, 230, 120, 12 }, "Retrig Source");
-                pill (p + "_retrig", { bx + 136, 196, 110, 18 });
+                retrig[k] = &pill (p + "_retrig", { bx + 136, 196, 110, 18 });
             }
         }
+        setBars (uiSetting ("envBars", 0.0) >= 0.5, false);
     }
+
+    // Knobs (as before) or ADSR bars: the four stage controls swap; curves, switches and the
+    // retrig menu move beside the bars.
+    void setBars (bool b, bool save)
+    {
+        bars = b;
+        for (int k = 0; k < 3; ++k)
+        {
+            const int bx = 8 + k * 350;
+            for (int i = 0; i < 4; ++i)
+            {
+                knobSet[k][i]->setVisible (! b);
+                barSet[k][i]->setVisible (b);
+            }
+            switches[k]->bars = b;
+            switches[k]->repaint();
+            curves[k][0]->setBounds (b ? juce::Rectangle<int> { bx + 174, 112, 56, 62 } : juce::Rectangle<int> { bx, 178, 60, 60 });
+            curves[k][1]->setBounds (b ? juce::Rectangle<int> { bx + 232, 112, 56, 62 } : juce::Rectangle<int> { bx + 64, 178, 60, 60 });
+            link[k]->setBounds (b ? juce::Rectangle<int> { bx + 292, 124, 44, 16 } : juce::Rectangle<int> { bx + 258, 132, 44, 16 });
+            adr[k]->setBounds (b ? juce::Rectangle<int> { bx + 292, 146, 44, 16 } : juce::Rectangle<int> { bx + 258, 154, 44, 16 });
+            if (retrig[k] != nullptr)
+            {
+                retrig[k]->setBounds (b ? juce::Rectangle<int> { bx + 180, 196, 110, 18 } : juce::Rectangle<int> { bx + 136, 196, 110, 18 });
+                captions[(size_t) retrigCaption[k]].r = b ? juce::Rectangle<int> { bx + 172, 218, 120, 12 } : juce::Rectangle<int> { bx + 128, 230, 120, 12 };
+            }
+        }
+        if (save)
+            setUiSetting ("envBars", b ? 1.0 : 0.0);
+        repaint();
+    }
+    bool showsBars() const noexcept { return bars; }
+
     void tick() // travelling dots (repaint while notes sound, and once after)
     {
         const bool playing = ctx.proc.getSynth().uiVoices.load (std::memory_order_relaxed) > 0;
@@ -224,6 +311,15 @@ public:
         wasPlaying = playing;
     }
     EnvDisplay* displays[3] {};
+    EnvViewSwitch* switches[3] {};
+    Knob* knobSet[3][4] {};
+    Knob* barSet[3][4] {};
+    Knob* curves[3][2] {};
+    Toggle* link[3] {};
+    Toggle* adr[3] {};
+    Pill* retrig[3] {};
+    int retrigCaption[3] {};
+    bool bars = false;
     bool wasPlaying = false;
     void paint (juce::Graphics& g) override
     {
@@ -572,6 +668,11 @@ void ModTabs::showTab (int t)
         pages[i]->setVisible ((int) i == current);
     pages[(size_t) current]->refreshView();
     repaint();
+}
+
+void ModTabs::setEnvBars (bool b)
+{
+    static_cast<EnvelopesPage*> (pages[1].get())->setBars (b, false);
 }
 
 void ModTabs::showTabForSource (int source)
