@@ -2,6 +2,9 @@
 
 Plain text for players: this is what the Updates panel shows. Newest first.
 
+## 0.11.1
+- A test of the updater. Nothing in the sound or the presets has changed: if you're reading this in the Updates panel, checking works. Press Update, then quit and reopen your music app and look for v0.11.1 beside the logo.
+
 ## 0.11.0
 - Updates from inside the synth: menu > Check for updates. It installs while you play and takes over the next time you open the app. "Go back" returns to the version before.
 - Menu > Download preset pack puts every pack straight into your Presets folder. Presets you've changed are left as they are.
