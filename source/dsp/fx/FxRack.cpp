@@ -1,5 +1,7 @@
 #include "FxRack.h"
 
+#include "FxCommon.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -18,6 +20,29 @@ void FxRack::runBus (const FxParams& p, int bus, float* l, float* r, int n, cons
             continue;
         e->process (l, r, n, sp.p.data(), sp.sync, ctx);
     }
+}
+
+float FxRack::longestGap (const FxParams& p, const FxContext& ctx) const noexcept
+{
+    if (! p.on)
+        return 0.0f;
+    float sum = 0.0f; // effects in a row: one echo can wait inside the next
+    for (int s = 0; s < kNumFxSlots; ++s)
+    {
+        const auto& sp = p.slot[(size_t) s];
+        if (! sp.on || ! p.busOn[s / kSlotsPerBus])
+            continue;
+        switch (sp.type)
+        {
+            case FxDelay:
+            case FxTapeEcho:
+            case FxPitchDelay: sum += std::min (timeSeconds (sp.p[0], sp.sync, ctx.bpm, 1.0f, 2000.0f), 4.0f) + 0.1f; break;
+            case FxReverb:
+            case FxShimmer: sum += 0.4f; break; // pre-delay + the longest line
+            default: break;
+        }
+    }
+    return sum;
 }
 
 void FxRack::process (const FxParams& p, const FxInputs& in, float* outL, float* outR, int n, const FxContext& ctx) noexcept

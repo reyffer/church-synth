@@ -9,6 +9,7 @@
 
 #include "MathUtil.h"
 #include "Params.h"
+#include "Simd4.h"
 
 namespace cs
 {
@@ -73,6 +74,7 @@ public:
     float getPhase() const noexcept { return phase; }
 
 private:
+    template <typename V> friend struct BlepBank;
     float phase = 0.0f;
     float held = 0.0f;     // naive value of the delayed sample (+ its own residual)
     float heldCorr = 0.0f; // residual still to be added to the delayed sample
@@ -155,6 +157,179 @@ private:
             default:
                 break;
         }
+    }
+};
+
+// Several BlepOscillators at once (same maths): V = f4 for four unison voices or Section
+// players, f1 for one. Load the state, run a block, store it back; the objects stay the
+// owners of their state. Unused lanes just run silently.
+template <typename V>
+struct BlepBank
+{
+    static constexpr int W = kLanes<V>;
+    V phase, held;
+
+    void load (const BlepOscillator* const* o, int lanes) noexcept
+    {
+        float p[W] {}, h[W] {};
+        for (int k = 0; k < lanes; ++k)
+        {
+            p[k] = o[k]->phase;
+            h[k] = o[k]->held;
+        }
+        phase = V::load (p);
+        held = V::load (h);
+    }
+
+    void store (BlepOscillator* const* o, int lanes) const noexcept
+    {
+        float p[W], h[W];
+        phase.store (p);
+        held.store (h);
+        for (int k = 0; k < lanes; ++k)
+        {
+            o[k]->phase = p[k];
+            o[k]->held = h[k];
+        }
+    }
+
+    // n samples; inc (i) = the increments of sample i, constant if incFixed.
+    // wrapOut: if non-null, where each lane wrapped in each sample (BlepOscillator::lastWrapD).
+    // syncIn: if non-null, the master's wrapOut: hard sync.
+    template <typename Inc>
+    void run (int wave, float duty, int n, bool incFixed, Inc&& inc, V* out, V* wrapOut = nullptr, const V* syncIn = nullptr) noexcept
+    {
+        if (syncIn != nullptr)
+            pick<true> (wave, duty, n, incFixed, inc, out, wrapOut, syncIn);
+        else
+            pick<false> (wave, duty, n, incFixed, inc, out, wrapOut, syncIn);
+    }
+
+private:
+    template <bool sync, typename Inc>
+    void pick (int wave, float duty, int n, bool incFixed, Inc& inc, V* out, V* wrapOut, const V* syncIn) noexcept
+    {
+        switch (wave)
+        {
+            case WaveSine: runWave<WaveSine, sync> (duty, n, incFixed, inc, out, wrapOut, syncIn); break;
+            case WaveTriangle: runWave<WaveTriangle, sync> (duty, n, incFixed, inc, out, wrapOut, syncIn); break;
+            case WaveSaw: runWave<WaveSaw, sync> (duty, n, incFixed, inc, out, wrapOut, syncIn); break;
+            case WaveRamp: runWave<WaveRamp, sync> (duty, n, incFixed, inc, out, wrapOut, syncIn); break;
+            default: runWave<WaveSquare, sync> (duty, n, incFixed, inc, out, wrapOut, syncIn); break;
+        }
+    }
+
+    template <int wave>
+    static V naive (V p, float duty) noexcept
+    {
+        const V one (1.0f), two (2.0f);
+        if constexpr (wave == WaveSine)
+        {
+            float x[W], s[W];
+            p.store (x);
+            const auto& t = SineTable::get();
+            for (int k = 0; k < W; ++k)
+                s[k] = t (x[k]);
+            return V::load (s);
+        }
+        else if constexpr (wave == WaveSaw)
+            return one - two * p;
+        else if constexpr (wave == WaveRamp)
+            return two * p - one;
+        else if constexpr (wave == WaveSquare)
+            return select4 (lt4 (p, V (duty)), one, V (-1.0f)) - V (2.0f * duty - 1.0f);
+        else
+            return select4 (lt4 (p, V (duty)), V (2.0f / duty) * p - one, one - V (2.0f / (1.0f - duty)) * (p - V (duty)));
+    }
+
+    template <int wave, bool sync, typename Inc>
+    void runWave (float duty, int n, bool incFixed, Inc& incAt, V* out, V* wrapOut, const V* syncIn) noexcept
+    {
+        const V zero (0.0f), one (1.0f), half (0.5f), two (2.0f), last (0.9999f), tiny (1.0e-9f), sixth (1.0f / 6.0f);
+        const V du (duty), du1 (1.0f + duty);
+        const V slopeSum (2.0f / duty + 2.0f / (1.0f - duty));
+        const V start = naive<wave> (zero, duty);
+        V ph = phase, h = held;
+        V inc = max4 (incAt (0), tiny), inv = one / inc;
+        for (int i = 0; i < n; ++i)
+        {
+            if (! incFixed)
+            {
+                inc = max4 (incAt (i), tiny);
+                if (wave != WaveSine || wrapOut != nullptr || sync)
+                    inv = one / inc;
+            }
+            V heldCorr (0.0f), cur (0.0f);
+            // The residuals of addStep / addRamp, only where the event happens. d = samples
+            // between the event and the current sample.
+            auto step = [&] (V mask, V j, V d) {
+                const V dd = half * d * d;
+                heldCorr += maskOf (mask, j * dd);
+                cur += maskOf (mask, j * (d - dd - half));
+            };
+            auto ramp = [&] (V mask, V s, V d) {
+                const V e = one - d;
+                heldCorr += maskOf (mask, s * d * d * d * sixth);
+                cur += maskOf (mask, s * e * e * e * sixth);
+            };
+
+            // With sync: up to the master's wrap, then on from phase 0. Lanes that don't
+            // sync in this sample have tail 0, so the first part is the whole step.
+            V synced = zero, tail = zero, b = ph + inc;
+            const V a = ph;
+            if constexpr (sync)
+            {
+                synced = ge4 (syncIn[i], zero);
+                tail = maskOf (synced, syncIn[i]);
+                b = ph + inc * (one - tail);
+            }
+            auto dist = [&] (V c) {
+                if constexpr (sync)
+                    return min4 ((b - c) * inv + tail, last);
+                else
+                    return min4 ((b - c) * inv, last);
+            };
+            const V wraps = ge4 (b, one);
+            if constexpr (wave == WaveSaw || wave == WaveRamp)
+                step (wraps, wave == WaveSaw ? two : V (-2.0f), dist (one));
+            else if constexpr (wave == WaveSquare)
+            {
+                step (wraps, two, dist (one));
+                step (both4 (lt4 (a, du), ge4 (b, du)), V (-2.0f), dist (du));
+                step (ge4 (b, du1), V (-2.0f), dist (du1));
+            }
+            else if constexpr (wave == WaveTriangle)
+            {
+                const V k = slopeSum * inc;
+                ramp (wraps, k, dist (one));
+                ramp (both4 (lt4 (a, du), ge4 (b, du)), zero - k, dist (du));
+                ramp (ge4 (b, du1), zero - k, dist (du1));
+            }
+            if (wrapOut != nullptr)
+                wrapOut[i] = select4 (wraps, wave == WaveSine ? V (-1.0f) : dist (one), V (-1.0f)); // (a sine never syncs)
+            ph = b - maskOf (wraps, one);
+
+            if constexpr (sync)
+            {
+                step (synced, start - naive<wave> (ph, duty), tail);
+                if constexpr (wave == WaveTriangle)
+                    ramp (both4 (synced, ge4 (ph, du)), slopeSum * inc, tail); // falling -> rising
+                const V b2 = inc * tail;
+                if constexpr (wave == WaveSquare || wave == WaveTriangle)
+                {
+                    const V hit = both4 (synced, ge4 (b2, du)), d2 = min4 ((b2 - du) * inv, last);
+                    if constexpr (wave == WaveSquare)
+                        step (hit, V (-2.0f), d2);
+                    else
+                        ramp (hit, zero - slopeSum * inc, d2);
+                }
+                ph = select4 (synced, b2, ph);
+            }
+            out[i] = h + heldCorr;
+            h = naive<wave> (ph, duty) + cur;
+        }
+        phase = ph;
+        held = h;
     }
 };
 

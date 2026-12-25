@@ -30,6 +30,10 @@ public:
     // Renders n <= kMaxBlock samples into outL/outR (overwrites).
     void process (const FxParams& p, const FxInputs& in, float* outL, float* outR, int n, const FxContext& ctx) noexcept;
 
+    // The longest the effects that are on can stay silent and still have sound to give back
+    // (echo times, reverb pre-delay), in seconds: the synth may only go idle after that.
+    float longestGap (const FxParams& p, const FxContext& ctx) const noexcept;
+
     static constexpr int kMaxBlock = 2048;
 
 private:

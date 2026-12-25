@@ -285,9 +285,21 @@ void Knob::setDrawbar (juce::Colour headColour)
     resized();
 }
 
-void Knob::setFader (juce::Colour fillColour)
+float Knob::faderPos (float v)
+{
+    return faderMax > 0.0f ? valueToFader (v, faderMax) : (float) slider.valueToProportionOfLength (v);
+}
+
+float Knob::faderPosOfKnob (float p)
+{
+    p = juce::jlimit (0.0f, 1.0f, p);
+    return faderMax > 0.0f ? faderPos ((float) slider.proportionOfLengthToValue (p)) : p;
+}
+
+void Knob::setFader (juce::Colour fillColour, float maxValue)
 {
     fader = true;
+    faderMax = maxValue;
     barHead = fillColour;
     slider.setVisible (false); // keeps the attachment; this component draws and drags the fader
     if (auto* p = ctx.param (paramId))
@@ -319,7 +331,8 @@ void Knob::mouseDown (const juce::MouseEvent& e)
         showContextMenu (ctx, paramId, this);
         return;
     }
-    barStart = fader ? (float) slider.valueToProportionOfLength (slider.getValue()) : (float) slider.getValue();
+    barStart = fader ? faderPos ((float) slider.getValue()) : (float) slider.getValue();
+    barMoved = false;
     barDragging = true;
     if (barAtt != nullptr)
         barAtt->beginGesture();
@@ -332,9 +345,14 @@ void Knob::mouseDrag (const juce::MouseEvent& e)
         return;
     if (fader)
     {
-        const float perPixel = 1.0f / juce::jmax (60.0f, barTrack().getHeight() * 1.2f);
-        const float prop = juce::jlimit (0.0f, 1.0f, barStart - (float) e.getDistanceFromDragStartY() * perPixel * (e.mods.isShiftDown() ? 0.2f : 1.0f));
-        barAtt->setValueAsPartOfGesture ((float) slider.proportionOfLengthToValue (prop));
+        if (e.getDistanceFromDragStartY() == 0 && ! barMoved)
+            return; // not moved yet: a time beyond the fader's top stays as it is
+        barMoved = true;
+        // The cap follows the mouse (Shift = 5x finer).
+        const float perPixel = 1.0f / juce::jmax (20.0f, barTrack().getHeight() - 6.0f);
+        const float pos = juce::jlimit (0.0f, 1.0f, barStart - (float) e.getDistanceFromDragStartY() * perPixel * (e.mods.isShiftDown() ? 0.2f : 1.0f));
+        const float v = faderMax > 0.0f ? faderToValue (pos, faderMax) : (float) slider.proportionOfLengthToValue (pos);
+        barAtt->setValueAsPartOfGesture (juce::jlimit ((float) slider.getMinimum(), (float) slider.getMaximum(), v));
         return;
     }
     const float range = pdef != nullptr ? pdef->max - pdef->min : 8.0f;
@@ -393,8 +411,8 @@ juce::String Knob::textFor (float v) const
 void Knob::paintFader (juce::Graphics& g)
 {
     const auto track = barTrack();
-    const float base = (float) slider.valueToProportionOfLength (slider.getValue());
-    const float shown = livePos >= 0.0f ? livePos : base;
+    const float base = faderPos ((float) slider.getValue());
+    const float shown = livePos >= 0.0f ? faderPosOfKnob (livePos) : base;
     g.setColour (col::panelLo);
     g.fillRoundedRectangle (track, 4.0f);
     g.setColour (col::border);
@@ -510,8 +528,8 @@ void Knob::paintOverChildren (juce::Graphics& g)
         float x = t.getRight() + 3.0f;
         for (const auto& m : ctx.routesTo (dest))
         {
-            const float y0 = inner.getBottom() - v * inner.getHeight();
-            const float y1 = inner.getBottom() - juce::jlimit (0.0f, 1.0f, v + m.second) * inner.getHeight();
+            const float y0 = inner.getBottom() - faderPosOfKnob (v) * inner.getHeight();
+            const float y1 = inner.getBottom() - faderPosOfKnob (v + m.second) * inner.getHeight();
             const bool sel = m.first == ctx.selectedSource;
             g.setColour (sourceColour (m.first).withAlpha (ctx.selectedSource < 0 || sel ? 1.0f : 0.35f));
             g.fillRect (juce::Rectangle<float> (x, juce::jmin (y0, y1), sel ? 3.0f : 2.0f, juce::jmax (2.0f, std::abs (y1 - y0))));

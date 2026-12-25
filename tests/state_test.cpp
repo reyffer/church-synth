@@ -1,6 +1,7 @@
 // Plugin-level test: modulation routes and user-file names survive save/restore
 // (MainStage concerts depend on this). Links the plugin's shared code.
 
+#include <chrono>
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/PresetManager.h"
@@ -64,7 +65,11 @@ static int snapshotEditor (ChurchSynthProcessor& p, const juce::File& dir)
         std::printf ("appearance round trip: %d pixels differ\n", diff);
         expect (diff < 50, "appearance: back to 0 restores every colour");
     }
-    // v0.9 ADSR bars.
+    // ADSR bars (v0.9.1: their own time scale).
+    for (float t : { 0.0f, 0.01f, 0.5f, 5.0f })
+        expect (std::abs (ui::Knob::faderToValue (ui::Knob::valueToFader (t, 5.0f), 5.0f) - t) < 1.0e-3f, "ADSR bars: scale round trip");
+    expect (std::abs (ui::Knob::faderToValue (0.5f, 5.0f) - 0.625f) < 1.0e-3f && ui::Knob::valueToFader (18.0f, 10.0f) == 1.0f,
+            "ADSR bars: half way = 0.6 s attack, longer times sit at the top");
     ed->setEnvViewForTest (true);
     ed->showView (0, 1, 0);
     shot ("env_bars");
@@ -238,12 +243,18 @@ static int snapshotEditor (ChurchSynthProcessor& p, const juce::File& dir)
                 ed->quickConnectForTest ("f1_reso", true);
                 ed->quickConnectSetForTest (cs::SrcLfo1, 0.35f);
                 ed->quickConnectSetForTest (cs::SrcEnv3, -0.2f);
+                ed->quickConnectSetForTest (cs::SrcModWheel, 0.6f); // every source, not only the generators
+                expect (std::abs (amountAt (cs::SrcModWheel, reso) - 0.6f) < 1.0e-4f, "quick connect: mod wheel tile");
                 expect (std::abs (amountAt (cs::SrcLfo1, reso) - 0.35f) < 1.0e-4f, "quick connect: slider makes the route");
                 run (3, {}, false);
                 shot ("live_quick_panel");
                 ed->quickConnectSetForTest (cs::SrcLfo1, 0.0f);
                 ed->quickConnectSetForTest (cs::SrcEnv3, 0.0f);
                 expect (amountAt (cs::SrcLfo1, reso) < -98.0f && amountAt (cs::SrcEnv3, reso) < -98.0f, "quick connect: back to 0 removes the route");
+                ed->quickConnectSetForTest (cs::SrcModWheel, 0.0f);
+                ed->quickConnectForTest ("f1_cutoff", false); // another knob: the strip follows it
+                run (1, {}, false);
+                shot ("live_quick_switched");
                 ed->quickConnectForTest ("", false);
             }
             if (auto* prm = p.apvts.getParameter ("f1_cutoff"))
@@ -532,6 +543,86 @@ static int renderFx (const juce::File& sigDir, const juce::File& outDir, int arg
     }
     std::printf ("%d files written to %s\n", written, outDir.getFullPathName().toRawUTF8());
     return written > 0 ? 0 : 1;
+}
+
+// --cpu-report [pack filter]: what every factory and pack preset costs with 8 held notes and
+// the pedal down, 128-sample blocks at 44.1 kHz (the MainStage case): % of one core with and
+// without its effects, the slowest 1 % of blocks, and how long it keeps rendering after the
+// keys are let go (idle = 0 cost).
+static int cpuReport (const juce::String& only)
+{
+    using Clock = std::chrono::steady_clock;
+    auto pPtr = std::make_unique<ChurchSynthProcessor>();
+    auto& p = *pPtr;
+    constexpr double sr = 44100.0;
+    constexpr int bs = 128;
+    juce::AudioBuffer<float> buf (2, bs);
+    auto measure = [&] (const juce::ValueTree& tree, bool fxOn, double& slow, double& tail) {
+        p.restoreStateTree (tree, ChurchSynthProcessor::LoadKind::Preset);
+        if (! fxOn)
+            p.apvts.getParameter ("fx_on")->setValueNotifyingHost (0.0f);
+        p.prepareToPlay (sr, bs);
+        juce::Thread::sleep (30); // the loader thread picks up tables and noises
+        p.syncEffects();
+        const int warm = (int) (sr * 1.0 / bs), run = (int) (sr * 1.5 / bs);
+        std::vector<double> t;
+        t.reserve ((size_t) run);
+        for (int b = 0; b < warm + run; ++b)
+        {
+            juce::MidiBuffer midi;
+            if (b == 1)
+                for (int n : { 36, 48, 55, 60, 64, 67, 71, 74 })
+                    midi.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 90), 0);
+            buf.clear();
+            const auto t0 = Clock::now();
+            p.processBlock (buf, midi);
+            if (b >= warm)
+                t.push_back (std::chrono::duration<double> (Clock::now() - t0).count());
+        }
+        std::sort (t.begin(), t.end());
+        const double block = bs / sr, mean = t[t.size() / 2] / block * 100.0;
+        slow = t[t.size() * 99 / 100] / block * 100.0;
+        tail = -1.0;
+        if (fxOn)
+        {
+            const int maxB = (int) (sr * 30.0 / bs);
+            for (int b = 0; b < maxB; ++b)
+            {
+                juce::MidiBuffer midi;
+                if (b == 0)
+                    for (int n : { 36, 48, 55, 60, 64, 67, 71, 74 })
+                        midi.addEvent (juce::MidiMessage::noteOff (1, n), 0);
+                buf.clear();
+                p.processBlock (buf, midi);
+                if (b > 0 && buf.getMagnitude (0, bs) == 0.0f) // skipped blocks are exact zeros
+                {
+                    tail = b * block;
+                    break;
+                }
+                if (b == maxB - 1)
+                    tail = 30.0;
+            }
+        }
+        return mean;
+    };
+    auto one = [&] (const juce::String& pack, const FactoryPreset& fp) {
+        PresetBuilder pb;
+        fp.build (pb);
+        const auto tree = pb.build (fp.name, fp.category);
+        double slow = 0, tail = 0, d1 = 0, d2 = 0;
+        const double full = measure (tree, true, slow, tail);
+        const double dry = measure (tree, false, d1, d2);
+        std::printf ("CPU|%s|%s|%s|%.2f|%.2f|%.2f|%.1f\n", pack.toRawUTF8(), fp.name, fp.category, full, dry, slow, tail);
+        std::fflush (stdout);
+    };
+    if (only.isEmpty() || juce::String ("Factory").containsIgnoreCase (only))
+        for (const auto& fp : factoryPresets())
+            one ("Factory", fp);
+    for (const auto& pack : presetPacks())
+        if (only.isEmpty() || juce::String (pack.folder).containsIgnoreCase (only))
+            for (const auto& fp : pack.presets())
+                one (pack.folder, fp);
+    return 0;
 }
 
 static int memReport (int instances)
@@ -1004,6 +1095,8 @@ int main (int argc, char** argv)
         return stressThreads (argc > 2 ? juce::String (argv[2]).getDoubleValue() : 10.0, argc > 3 ? juce::String (argv[3]).getIntValue() : 7);
     if (argc > 3 && juce::String (argv[1]) == "--render-fx")
         return renderFx (juce::File (argv[2]), juce::File (argv[3]), argc, argv);
+    if (argc > 1 && juce::String (argv[1]) == "--cpu-report")
+        return cpuReport (argc > 2 ? juce::String (argv[2]) : juce::String());
     if (argc > 1 && juce::String (argv[1]) == "--mem-report")
         return memReport (argc > 2 ? juce::String (argv[2]).getIntValue() : 4);
     if (argc > 3 && juce::String (argv[1]) == "--render-pack")

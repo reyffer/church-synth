@@ -109,70 +109,60 @@ public:
 
         const float wtVol = w.wtVolume, modVol = w.modVolume, engVol = p.volume;
 
-        float pkW = 0.0f, pkM = 0.0f; // meters
+        // Modulator for the block: the other engine, a noise colour or a basic wave.
+        float mod[kBlock] {}, modWrapD[kBlock], fmMul[kBlock];
         for (int i = 0; i < n; ++i)
         {
-            // Modulator: the other engine, a noise colour or a basic wave.
-            float mod = 0.0f, modWrapD = -1.0f;
+            modWrapD[i] = -1.0f;
             if (extMod != nullptr)
-                mod = extMod[i];
+                mod[i] = extMod[i];
             else if (needMod)
             {
                 if (modIsNoise)
-                    mod = modNoise.tick();
+                    mod[i] = modNoise.tick();
                 else
                 {
-                    mod = modOsc.tick (modInc, w.modWave, 0.5f);
-                    modWrapD = modOsc.lastWrapD;
+                    mod[i] = modOsc.tick (modInc, w.modWave, 0.5f);
+                    modWrapD[i] = modOsc.lastWrapD;
                 }
             }
+        }
+        const bool pitchFm = doFm && w.fmType != FmRing;
+        if (pitchFm)
+            for (int i = 0; i < n; ++i)
+                fmMul[i] = w.fmType == FmLinear ? 1.0f + fmK * mod[i] // through-zero allowed
+                                                : std::exp2 (fmK * mod[i]);
+        const bool doRing = doFm && w.fmType == FmRing;
 
-            float sumL = 0.0f, sumR = 0.0f;
-            if (table != nullptr)
+        // The table, four unison voices at a time (a single one alone).
+        float sumL[kBlock] {}, sumR[kBlock] {};
+        if (table != nullptr)
+        {
+            TableBlock k { w, *table, n, frameA, frameB, frameMix, pmK, pitchFm, doRing, w.retrig == RetrigModOsc, doPd, doFold,
+                           mod, modWrapD, fmMul, sumL, sumR };
+            for (int g = 0; g < count; g += 4)
             {
-                for (int u = 0; u < count; ++u)
-                {
-                    float uinc = inc[u];
-                    if (doFm)
-                    {
-                        if (w.fmType == FmLinear)
-                            uinc *= 1.0f + fmK * mod; // through-zero allowed
-                        else if (w.fmType == FmExponential)
-                            uinc *= std::exp2 (fmK * mod);
-                    }
-                    float ph = phase[u] + uinc;
-                    ph -= std::floor (ph);
-                    if (w.retrig == RetrigModOsc && modWrapD >= 0.0f)
-                        ph = wrap01 (w.initPhase + uinc * modWrapD);
-                    phase[u] = ph;
-
-                    float rp = ph;
-                    if (pmK > 0.0f)
-                        rp = wrap01 (rp + pmK * mod);
-                    if (doPd)
-                        rp = transformPhase (rp, w.pdShape, std::clamp (w.pdAmount + w.pdMod * mod, 0.0f, 1.0f));
-
-                    float v = read (*table, level[u], frameA, frameB, frameMix, rp);
-
-                    if (doFold)
-                        v = fold (v, w.foldShape, std::clamp (w.foldAmount + w.foldMod * mod, 0.0f, 1.0f));
-                    if (doFm && w.fmType == FmRing)
-                        v *= 1.0f + w.fmAmount * (mod - 1.0f);
-
-                    sumL += v * panL[u];
-                    sumR += v * panR[u];
-                }
+                const int lanes = std::min (4, count - g);
+                if (lanes == 1)
+                    renderVoices<f1> (k, g, 1, inc, level, panL, panR);
+                else
+                    renderVoices<f4> (k, g, lanes, inc, level, panL, panR);
             }
+        }
 
-            const float mOut = mod * modVol;
-            const float l = sumL * gainNorm * wtVol + mOut;
-            const float r = sumR * gainNorm * wtVol + mOut;
+        float pkW = 0.0f, pkM = 0.0f; // meters
+        for (int i = 0; i < n; ++i)
+        {
+            const float sl = sumL[i], sr = sumR[i];
+            const float mOut = mod[i] * modVol;
+            const float l = sl * gainNorm * wtVol + mOut;
+            const float r = sr * gainNorm * wtVol + mOut;
             outL[i] += l * engVol;
             outR[i] += r * engVol;
             modOut[i] = 0.5f * (l + r);
             if (meter != nullptr)
             {
-                pkW = std::max (pkW, 0.5f * std::abs (sumL + sumR));
+                pkW = std::max (pkW, 0.5f * std::abs (sl + sr));
                 pkM = std::max (pkM, std::abs (mOut));
             }
         }
@@ -245,6 +235,115 @@ public:
     }
 
 private:
+    struct TableBlock
+    {
+        const WavetableParams& w;
+        const Wavetable& table;
+        int n, frameA, frameB;
+        float frameMix, pmK;
+        bool pitchFm, doRing, doSync, doPd, doFold;
+        const float *mod, *modWrapD, *fmMul;
+        float *sumL, *sumR; // out: the panned mix
+    };
+
+    // Unison voices first .. first + lanes - 1.
+    template <typename V>
+    void renderVoices (const TableBlock& k, int first, int lanes, const float* inc, const int* level,
+                       const float* panL, const float* panR) noexcept
+    {
+        constexpr int W = kLanes<V>;
+        float ph0[W] {}, in0[W] {}, sz[W], pl[W] {}, pr[W] {};
+        const float* fa[W];
+        const float* fb[W];
+        int top[W];
+        for (int j = 0; j < W; ++j)
+        {
+            const int u = first + std::min (j, lanes - 1); // spare lanes read a real table, silently
+            const int size = k.table.getLevelSize (level[u]);
+            sz[j] = (float) size;
+            top[j] = size - 1;
+            fa[j] = k.table.frame (level[u], k.frameA);
+            fb[j] = k.table.frame (level[u], k.frameB);
+            if (j < lanes)
+            {
+                ph0[j] = phase[u];
+                in0[j] = inc[u];
+                pl[j] = panL[u];
+                pr[j] = panR[u];
+            }
+        }
+        V ph = V::load (ph0);
+        const V inc4 = V::load (in0), size4 = V::load (sz), pL = V::load (pl), pR = V::load (pr);
+        const bool blend = k.frameA != k.frameB && k.frameMix > 0.0f;
+        for (int i = 0; i < k.n; ++i)
+        {
+            const V uinc = k.pitchFm ? inc4 * V (k.fmMul[i]) : inc4;
+            ph = ph + uinc;
+            if (k.doSync && k.modWrapD[i] >= 0.0f)
+                ph = V (k.w.initPhase) + uinc * V (k.modWrapD[i]);
+            ph = ph - floor4 (ph);
+
+            V rp = ph;
+            if (k.pmK > 0.0f)
+            {
+                rp = rp + V (k.pmK * k.mod[i]);
+                rp = rp - floor4 (rp);
+            }
+            if (k.doPd)
+            {
+                float t[W];
+                rp.store (t);
+                const float amt = std::clamp (k.w.pdAmount + k.w.pdMod * k.mod[i], 0.0f, 1.0f);
+                for (int j = 0; j < lanes; ++j)
+                    t[j] = transformPhase (t[j], k.w.pdShape, amt);
+                rp = V::load (t);
+            }
+
+            // Linear interpolation inside a frame, then between the two frames.
+            float x[W], a0[W], a1[W], ix[W];
+            int idx[W];
+            const V pos = rp * size4;
+            pos.store (x);
+            for (int j = 0; j < W; ++j)
+            {
+                idx[j] = (int) x[j];
+                ix[j] = (float) idx[j];
+                idx[j] = std::clamp (idx[j], 0, top[j]);
+                a0[j] = fa[j][idx[j]];
+                a1[j] = fa[j][idx[j] + 1];
+            }
+            const V fr = pos - V::load (ix), va0 = V::load (a0);
+            V v = va0 + fr * (V::load (a1) - va0);
+            if (blend)
+            {
+                for (int j = 0; j < W; ++j)
+                {
+                    a0[j] = fb[j][idx[j]];
+                    a1[j] = fb[j][idx[j] + 1];
+                }
+                const V vb0 = V::load (a0), vb = vb0 + fr * (V::load (a1) - vb0);
+                v = v + V (k.frameMix) * (vb - v);
+            }
+
+            if (k.doFold)
+            {
+                float t[W];
+                v.store (t);
+                const float amt = std::clamp (k.w.foldAmount + k.w.foldMod * k.mod[i], 0.0f, 1.0f);
+                for (int j = 0; j < lanes; ++j)
+                    t[j] = fold (t[j], k.w.foldShape, amt);
+                v = V::load (t);
+            }
+            if (k.doRing)
+                v = v * V (1.0f + k.w.fmAmount * (k.mod[i] - 1.0f));
+            k.sumL[i] += sum4 (v * pL);
+            k.sumR[i] += sum4 (v * pR);
+        }
+        ph.store (ph0);
+        for (int j = 0; j < lanes; ++j)
+            phase[first + j] = ph0[j];
+    }
+
     float sampleRate = 48000.0f;
     float phase[kMaxUnison] {};
     int activeUnison = 1;
@@ -269,22 +368,6 @@ private:
             case ModRedNoise: return -0.7f;
             default: return -1.0f; // rumble
         }
-    }
-
-    static float read (const Wavetable& t, int level, int fa, int fb, float mixAB, float p) noexcept
-    {
-        const int size = t.getLevelSize (level);
-        const float x = p * (float) size;
-        int idx = (int) x;
-        const float fr = x - (float) idx;
-        idx = std::min (idx, size - 1);
-        const float* a = t.frame (level, fa);
-        const float va = a[idx] + fr * (a[idx + 1] - a[idx]);
-        if (fa == fb || mixAB <= 0.0f)
-            return va;
-        const float* b = t.frame (level, fb);
-        const float vb = b[idx] + fr * (b[idx + 1] - b[idx]);
-        return va + mixAB * (vb - va);
     }
 };
 } // namespace cs

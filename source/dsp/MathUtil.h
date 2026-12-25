@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "Simd4.h"
+
 // Keeps rarely used, block-rate code (newer engine types) out of the hot voice loop, so
 // adding them doesn't change how the compiler lays out the existing engines.
 #if defined(_MSC_VER)
@@ -46,6 +48,46 @@ struct AutoGainSaturator
         inEnv[ch] += (x * x - inEnv[ch]) * coef;
         outEnv[ch] += (y * y - outEnv[ch]) * coef;
         return y * boost * std::sqrt ((inEnv[ch] + 1.0e-12f) / (outEnv[ch] + 1.0e-12f));
+    }
+    // The same for a stereo block (lanes: left, right): x += wet * (process (x) - x), with an
+    // optional DC blocker (dcX, dcY, coefficient) on the shaped signal.
+    void processBlock (f4* x, int n, float gain, float bias, float boost, float wet,
+                       float* dcX = nullptr, float* dcY = nullptr, float dcCoef = 0.0f) noexcept
+    {
+        const f4 g (gain), b (bias), sb (softClip (bias)), bo (boost), w (wet), c (coef), eps (1.0e-12f), dc (dcCoef);
+        f4 in = pair4 (inEnv[0], inEnv[1]), out = pair4 (outEnv[0], outEnv[1]);
+        f4 px (0.0f), py (0.0f);
+        if (dcX != nullptr)
+        {
+            px = pair4 (dcX[0], dcX[1]);
+            py = pair4 (dcY[0], dcY[1]);
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const f4 y = softClip4 (x[i] * g + b) - sb;
+            in += (x[i] * x[i] - in) * c;
+            out += (y * y - out) * c;
+            f4 z = y * bo * sqrt4 ((in + eps) / (out + eps));
+            if (dcX != nullptr)
+            {
+                const f4 v = z - px + dc * py;
+                px = z;
+                py = v;
+                z = v;
+            }
+            x[i] += w * (z - x[i]);
+        }
+        inEnv[0] = left4 (in);
+        inEnv[1] = right4 (in);
+        outEnv[0] = left4 (out);
+        outEnv[1] = right4 (out);
+        if (dcX != nullptr)
+        {
+            dcX[0] = left4 (px);
+            dcX[1] = right4 (px);
+            dcY[0] = left4 (py);
+            dcY[1] = right4 (py);
+        }
     }
 };
 

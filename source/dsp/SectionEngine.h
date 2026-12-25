@@ -210,9 +210,7 @@ public:
             wd->w[k] = 0;
             wd->tau[k] = -1.0f;
         }
-        for (auto& c : bp)
-            for (auto& st : c)
-                st = {};
+        clearBody();
         nsv = {};
         dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.0f;
         bellLp[0] = bellLp[1] = 0.0f;
@@ -376,6 +374,9 @@ public:
 
         float dryL[kBlock] {}, dryR[kBlock] {};
         const float norm = 1.0f / std::sqrt ((float) np);
+
+        // Pitch of every player for this block.
+        float incs[sectiondsp::kMaxPlayers] {};
         for (int k = 0; k < np; ++k)
         {
             auto& pl = player[k];
@@ -387,7 +388,19 @@ public:
             cents += vd * pl.vibDepth * fade * SineTable::get() (pl.vibPh);
             if (scoopCents < 0.0f && tp >= 0.0f)
                 cents += scoopCents * std::exp (-tp / scoopTau);
-            const float inc = std::min (f0 * std::exp2 (cents * (1.0f / 1200.0f)) * invSr, 0.45f);
+            incs[k] = std::min (f0 * std::exp2 (cents * (1.0f / 1200.0f)) * invSr, 0.45f);
+        }
+
+        // Oscillators, low-passes and the lips' saturation, four players at a time.
+        float tone[sectiondsp::kMaxPlayers + 3][kBlock];
+        for (int g4 = 0; g4 < np; g4 += 4)
+            renderPlayers (g4, std::min (4, np - g4), n, incs, wave, duty, pulseNorm, a, a2s, brass, drive, driveNorm, tone);
+
+        // Level, seat and (strings) the late copy, player by player.
+        for (int k = 0; k < np; ++k)
+        {
+            auto& pl = player[k];
+            const float tp = t - pl.delay;
             // Level: rises after the entry delay, sforzando overshoot on hard brass.
             const float amp0 = pl.amp;
             if (tp >= 0.0f)
@@ -412,28 +425,41 @@ public:
             const float gRd = lateLeft ? gr : 0.0f, gRl = lateLeft ? 0.0f : gr;
             int w = wd->w[k];
             float* const ring = wd->ring[k];
-            float s1 = pl.lp1[0], s2 = pl.lp2[0], s3 = pl.lp1[1], s4 = pl.lp2[1];
-            for (int i = 0; i < n; ++i)
-            {
-                float x = pl.osc.tick (inc, wave, duty) * pulseNorm;
-                s1 += a * (x - s1);
-                s2 += a * (s1 - s2);
-                x = s2;
-                if (brass) // second stage (closes the top when soft), then the lips' saturation
+            const float* const xs = tone[k];
+            if (brass)
+                for (int i = 0; i < n; ++i)
                 {
-                    s3 += a2s * (s2 - s3);
-                    s4 += a2s * (s3 - s4);
-                    x = softClip (s4 * drive) * driveNorm;
-                }
-                x *= g;
-                g += gStep;
-                if (brass)
-                {
+                    const float x = xs[i] * g;
+                    g += gStep;
                     dryL[i] += x * gl;
                     dryR[i] += x * gr;
                 }
-                else
+            else if (const int ti = (int) tau0; tauStep == 0.0f && ti + 2 + n <= kRingSize)
+            {
+                // The seat is still: one fixed delay for the block.
+                float x[kBlock], late[kBlock];
+                for (int i = 0; i < n; ++i)
+                    ring[(w + i) & kRingMask] = x[i] = xs[i] * (g + gStep * (float) i);
+                const float fr = tau0 - (float) ti;
+                float y1 = ring[(w - ti - 1) & kRingMask];
+                for (int i = 0; i < n; ++i)
                 {
+                    const float y0 = ring[(w + i - ti) & kRingMask];
+                    late[i] = y0 + fr * (y1 - y0);
+                    y1 = y0;
+                }
+                for (int i = 0; i < n; ++i)
+                {
+                    dryL[i] += x[i] * gLd + late[i] * gLl;
+                    dryR[i] += x[i] * gRd + late[i] * gRl;
+                }
+                w = (w + n) & kRingMask;
+            }
+            else
+                for (int i = 0; i < n; ++i)
+                {
+                    const float x = xs[i] * g;
+                    g += gStep;
                     ring[w] = x;
                     const int ti = (int) tauS;
                     const float fr = tauS - (float) ti;
@@ -444,12 +470,7 @@ public:
                     dryL[i] += x * gLd + late * gLl;
                     dryR[i] += x * gRd + late * gRl;
                 }
-            }
             wd->w[k] = w;
-            pl.lp1[1] = s3;
-            pl.lp2[1] = s4;
-            pl.lp1[0] = s1;
-            pl.lp2[0] = s2;
         }
 
         // Brass: the saturated pulse is asymmetric, so block its DC (about 8 Hz). Then the bell's
@@ -521,28 +542,34 @@ public:
         float pkP = 0.0f, pkB = 0.0f, pkN = 0.0f;
         float lvl = lv0;
         const float lvStep = (lv1 - lv0) / (float) n;
+        float xb[2][kBlock], bodyOut[2][kBlock];
         for (int i = 0; i < n; ++i)
         {
-            float x[2] = { dryL[i] + nz[i] * npL, dryR[i] + nz[i] * npR };
+            xb[0][i] = dryL[i] + nz[i] * npL;
+            xb[1][i] = dryR[i] + nz[i] * npR;
+        }
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float* gch = brass ? gk : wd->gk[ch];
+            for (int i = 0; i < n; ++i)
+                bodyOut[ch][i] = direct * xb[ch][i];
+            if (mix > 0.0f)
+            {
+                if (peaks > 8)
+                    resonate<4> (ch, gch, xb[ch], bodyOut[ch], n);
+                else
+                    resonate<2> (ch, gch, xb[ch], bodyOut[ch], n);
+            }
+        }
+        for (int i = 0; i < n; ++i)
+        {
             float y[2];
             for (int ch = 0; ch < 2; ++ch)
             {
-                const float* gch = brass ? gk : wd->gk[ch];
-                float body = direct * x[ch];
-                if (mix > 0.0f)
-                {
-                    auto* st = bp[ch];
-                    for (int k = 0; k < peaks; ++k)
-                    {
-                        const float v = b0[k] * x[ch] + st[k].s1;
-                        st[k].s1 = -a1c[k] * v + st[k].s2;
-                        st[k].s2 = -b0[k] * x[ch] - a2c[k] * v;
-                        body += gch[k] * v;
-                    }
-                }
-                y[ch] = (x[ch] + mix * (body * bodyNorm - x[ch])) * lvl * kOut;
+                const float body = bodyOut[ch][i] * bodyNorm;
+                y[ch] = (xb[ch][i] + mix * (body - xb[ch][i])) * lvl * kOut;
                 if (meter != nullptr)
-                    pkB = std::max (pkB, std::abs (body * bodyNorm * mix * lvl * kOut));
+                    pkB = std::max (pkB, std::abs (body * mix * lvl * kOut));
             }
             lvl += lvStep;
             outL[i] += y[0] * p.volume;
@@ -566,16 +593,109 @@ public:
     }
 
 private:
+    void clearBody() noexcept
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int k = 0; k < sectiondsp::kMaxPeaks; ++k)
+                bpS1[c][k] = bpS2[c][k] = 0.0f;
+    }
+
+    // 4 * G resonators of one side over the block, added to out.
+    template <int G>
+    void resonate (int ch, const float* gains, const float* in, float* out, int n) noexcept
+    {
+        f4 s1[G], s2[G], b[G], a1[G], a2[G], gg[G];
+        for (int j = 0; j < G; ++j)
+        {
+            s1[j] = f4::load (bpS1[ch] + 4 * j);
+            s2[j] = f4::load (bpS2[ch] + 4 * j);
+            b[j] = f4::load (b0 + 4 * j);
+            a1[j] = f4::load (a1c + 4 * j);
+            a2[j] = f4::load (a2c + 4 * j);
+            gg[j] = f4::load (gains + 4 * j);
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const f4 x (in[i]);
+            f4 sum (0.0f);
+            for (int j = 0; j < G; ++j)
+            {
+                const f4 bx = b[j] * x, v = bx + s1[j];
+                s1[j] = s2[j] - a1[j] * v;
+                s2[j] = f4 (0.0f) - bx - a2[j] * v;
+                sum += gg[j] * v;
+            }
+            out[i] += sum4 (sum);
+        }
+        for (int j = 0; j < G; ++j)
+        {
+            s1[j].store (bpS1[ch] + 4 * j);
+            s2[j].store (bpS2[ch] + 4 * j);
+        }
+    }
+
+    // Oscillator -> 12 dB low-pass (-> second stage -> saturation for brass) of players
+    // first .. first + lanes - 1, into tone[player][sample].
+    void renderPlayers (int first, int lanes, int n, const float* incs, int wave, float duty, float pulseNorm,
+                        float a, float a2s, bool brass, float drive, float driveNorm,
+                        float (*tone)[kBlock]) noexcept
+    {
+        BlepOscillator* lane[4] {};
+        float in[4] {}, st[4][4] {};
+        for (int k = 0; k < lanes; ++k)
+        {
+            auto& pl = player[first + k];
+            lane[k] = &pl.osc;
+            in[k] = incs[first + k];
+            st[0][k] = pl.lp1[0];
+            st[1][k] = pl.lp2[0];
+            st[2][k] = pl.lp1[1];
+            st[3][k] = pl.lp2[1];
+        }
+        BlepBank<f4> q;
+        q.load (lane, lanes);
+        f4 buf[kBlock];
+        const f4 inc = f4::load (in);
+        q.run (wave, duty, n, true, [&] (int) { return inc; }, buf);
+        q.store (lane, lanes);
+        f4 s1 = f4::load (st[0]), s2 = f4::load (st[1]), s3 = f4::load (st[2]), s4 = f4::load (st[3]);
+        const f4 ca (a), ca2 (a2s), pn (pulseNorm), dr (drive), dn (driveNorm);
+        for (int i = 0; i < n; ++i)
+        {
+            s1 += ca * (buf[i] * pn - s1);
+            s2 += ca * (s1 - s2);
+            f4 x = s2;
+            if (brass) // second stage (closes the top when soft), then the lips' saturation
+            {
+                s3 += ca2 * (s2 - s3);
+                s4 += ca2 * (s3 - s4);
+                x = softClip4 (s4 * dr) * dn;
+            }
+            float out[4];
+            x.store (out);
+            for (int k = 0; k < 4; ++k)
+                tone[first + k][i] = out[k];
+        }
+        s1.store (st[0]);
+        s2.store (st[1]);
+        s3.store (st[2]);
+        s4.store (st[3]);
+        for (int k = 0; k < lanes; ++k)
+        {
+            auto& pl = player[first + k];
+            pl.lp1[0] = st[0][k];
+            pl.lp2[0] = st[1][k];
+            pl.lp1[1] = st[2][k];
+            pl.lp2[1] = st[3][k];
+        }
+    }
+
     struct Player
     {
         BlepOscillator osc;
         float detune = 0.0f, driftRate = 0.1f, driftPh = 0.0f, vibRate = 1.0f, vibDepth = 1.0f, vibPh = 0.0f;
         float delay = 0.0f, seat = 0.0f, amp = 0.0f;
         float lp1[2] {}, lp2[2] {};
-    };
-    struct BpState
-    {
-        float s1 = 0.0f, s2 = 0.0f;
     };
     struct NoiseSvf
     {
@@ -584,7 +704,7 @@ private:
 
     float sampleRate = 48000.0f;
     Player player[sectiondsp::kMaxPlayers];
-    BpState bp[2][sectiondsp::kMaxPeaks];
+    float bpS1[2][sectiondsp::kMaxPeaks] {}, bpS2[2][sectiondsp::kMaxPeaks] {}; // body states per side
     float b0[sectiondsp::kMaxPeaks] {}, a1c[sectiondsp::kMaxPeaks] {}, a2c[sectiondsp::kMaxPeaks] {}, gk[sectiondsp::kMaxPeaks] {};
     int peaks = 0, loadedBody = -1, lastPlayers = 0;
     float direct = 1.0f, bodyNorm = 1.0f;

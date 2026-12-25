@@ -207,7 +207,72 @@ public:
         }
     }
 
+    // A whole control block in place. The common models take left and right together; the
+    // rest (and any filter FM) go sample by sample through process().
+    void processBlock (float* l, float* r, int n, const float* fmSig) noexcept
+    {
+        const bool ladderType = type == FilterLadder || (type == FilterOta && sub != 1);
+        if (fmDepth > 0.0f || ! (type == FilterClassicType || ladderType))
+        {
+            for (int i = 0; i < n; ++i)
+                process (l[i], r[i], fmSig[i]);
+            return;
+        }
+        f4 x[kBlock];
+        for (int i = 0; i < n; ++i)
+            x[i] = pair4 (l[i], r[i]);
+        if (type == FilterClassicType)
+            classic.processBlock (x, n);
+        else
+        {
+            if (type == FilterOta)
+                ladderBlock<true> (x, n);
+            else
+                ladderBlock<false> (x, n);
+            if (drive > 0.0f)
+                postSat.processBlock (x, n, postGain, 0.0f, postBoost, std::min (1.0f, drive * 8.0f));
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            l[i] = left4 (x[i]);
+            r[i] = right4 (x[i]);
+        }
+    }
+
 private:
+    // ladder() for a stereo block.
+    template <bool ota>
+    void ladderBlock (f4* x, int n) noexcept
+    {
+        f4 s[4];
+        for (int j = 0; j < 4; ++j)
+            s[j] = pair4 (lad[0][j], lad[1][j]);
+        const float G4f = G * G * G * G;
+        const f4 g1 (G), G4 (G4f), c0 (G * G * G * (1.0f - G)), c1 (G * G * (1.0f - G)), c2 (G * (1.0f - G)), c3 (1.0f - G);
+        const f4 kk (k), inv (1.0f / (1.0f + k * G4f)), pre (driveGain * (1.0f + 0.4f * k)), post (1.0f / std::sqrt (driveGain));
+        for (int i = 0; i < n; ++i)
+        {
+            const f4 sigma = c0 * s[0] + c1 * s[1] + c2 * s[2] + c3 * s[3];
+            const f4 in = x[i] * pre; // with bass compensation
+            const f4 y4 = (G4 * in + sigma) * inv;
+            f4 u = ota ? softClip4 (f4 (0.7f) * (in - kk * y4)) * f4 (1.0f / 0.7f) : softClip4 (in - kk * y4);
+            for (int j = 0; j < 4; ++j)
+            {
+                if (ota)
+                    u = softClip4 (u * f4 (0.8f)) * f4 (1.25f);
+                const f4 v = (u - s[j]) * g1, y = v + s[j];
+                s[j] = y + v;
+                u = y;
+            }
+            x[i] = u * post;
+        }
+        for (int j = 0; j < 4; ++j)
+        {
+            lad[0][j] = left4 (s[j]);
+            lad[1][j] = right4 (s[j]);
+        }
+    }
+
     float postGain = 1.0f, postBoost = 1.0f;
     AutoGainSaturator postSat;
     void postDrive (float& l, float& r) noexcept

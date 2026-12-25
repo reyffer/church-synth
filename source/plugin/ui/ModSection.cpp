@@ -248,7 +248,8 @@ public:
                 kn.setValueColour (col::modEnv);
                 knobSet[k][i] = &kn;
                 auto& bar = knob (p + stages[i], labels[i], { bx + 2 + i * 42, 112, 40, 128 });
-                bar.setFader (col::modEnv);
+                // Times as on classic polysynths: attack up to 5 s, decay and release up to 10 s.
+                bar.setFader (col::modEnv, i == 0 ? 5.0f : i == 2 ? 0.0f : 10.0f);
                 bar.setVisible (false);
                 barSet[k][i] = &bar;
             }

@@ -113,6 +113,38 @@ public:
         }
     }
 
+    // A whole block, left and right together (lanes 0, 1). No cutoff modulation inside it.
+    void processBlock (f4* x, int n) noexcept
+    {
+        if (driveWet > 0.0f)
+            preSat.processBlock (x, n, driveGain, driveBias, driveBoost, driveWet, dcX, dcY, dcCoef);
+
+        if (numStages == 0)
+        {
+            f4 s = pair4 (op.s[0], op.s[1]);
+            const f4 G (opG);
+            for (int i = 0; i < n; ++i)
+            {
+                const f4 v = (x[i] - s) * G, lp = v + s;
+                s = lp + v;
+                x[i] = mode == HP6 ? x[i] - lp : lp;
+            }
+            op.s[0] = left4 (s);
+            op.s[1] = right4 (s);
+        }
+        for (int i = 0; i < numStages; ++i)
+        {
+            const bool sat = analog && i == numStages - 1;
+            if (loopSat > 0.0f)
+                stageBlock<true> (st[i], sat, x, n);
+            else
+                stageBlock<false> (st[i], sat, x, n);
+        }
+
+        if (driveWet > 0.0f)
+            postSat.processBlock (x, n, postGain, 0.0f, postBoost, driveWet);
+    }
+
     static int slopeIndex (int m) noexcept
     {
         switch (m)
@@ -150,6 +182,42 @@ private:
         s.a1 = 1.0f / (1.0f + g * (g + k));
         s.a2 = g * s.a1;
         s.a3 = g * s.a2;
+    }
+
+    // stage() for a stereo block. The output is a mix of low, band and high.
+    template <bool drivenLoop>
+    void stageBlock (Stage& s, bool sat, f4* x, int n) noexcept
+    {
+        float mixL = 1.0f, mixB = 0.0f, mixH = 0.0f;
+        switch (mode)
+        {
+            case HP12: case HP24: case HP36: mixL = 0.0f; mixH = 1.0f; break;
+            case BP12: case BP24: case BP36: mixL = 0.0f; mixB = s.k; break;
+            case Notch12: case Notch24: case Notch36: mixH = 1.0f; break;
+            case AP12: case AP24: case AP36: mixH = 1.0f; mixB = -s.k; break;
+            default: break;
+        }
+        const bool lowOnly = mixB == 0.0f && mixH == 0.0f;
+        const f4 a1 (s.a1), a2 (s.a2), a3 (s.a3), k (s.k), two (2.0f), half (0.5f), cl (mixL), cb (mixB), ch (mixH);
+        const f4 lg (1.0f + loopSat), li (1.0f / (1.0f + loopSat));
+        f4 ic1 = pair4 (s.ic1[0], s.ic1[1]), ic2 = pair4 (s.ic2[0], s.ic2[1]);
+        for (int i = 0; i < n; ++i)
+        {
+            const f4 v3 = x[i] - ic2;
+            f4 v1 = a1 * ic1 + a2 * v3;
+            const f4 v2 = ic2 + a2 * ic1 + a3 * v3;
+            if (sat)
+                v1 = softClip4 (v1 * half) * two; // tame and colour the resonant band
+            if constexpr (drivenLoop)
+                v1 = softClip4 (v1 * lg) * li; // drive inside the loop
+            ic1 = two * v1 - ic1;
+            ic2 = two * v2 - ic2;
+            x[i] = lowOnly ? v2 : cl * v2 + cb * v1 + ch * (x[i] - k * v1 - v2);
+        }
+        s.ic1[0] = left4 (ic1);
+        s.ic1[1] = right4 (ic1);
+        s.ic2[0] = left4 (ic2);
+        s.ic2[1] = right4 (ic2);
     }
 
     float stage (int i, int ch, float x) noexcept

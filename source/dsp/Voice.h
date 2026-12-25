@@ -423,21 +423,27 @@ private:
         float gainNow = ampGainNow;
         float fPk1 = 0.0f, fPk2 = 0.0f, fPkV = 0.0f;
 
+        // Filter 1, then Filter 2 (fed by its own input and, in series, by Filter 1).
+        if (f1On)
+            filt[0].processBlock (in1L, in1R, n, fmSrc[0]);
         for (int i = 0; i < n; ++i)
         {
-            float aL = in1L[i], aR = in1R[i];
-            if (f1On)
-                filt[0].process (aL, aR, fmSrc[0][i]);
-            aL *= fGainL[0];
-            aR *= fGainR[0];
+            in1L[i] *= fGainL[0];
+            in1R[i] *= fGainR[0];
+            in2L[i] += ser * in1L[i];
+            in2R[i] += ser * in1R[i];
+        }
+        if (f2On)
+            filt[1].processBlock (in2L, in2R, n, fmSrc[1]);
+        for (int i = 0; i < n; ++i)
+        {
+            in2L[i] *= fGainL[1];
+            in2R[i] *= fGainR[1];
+        }
 
-            float bL = in2L[i] + ser * aL, bR = in2R[i] + ser * aR;
-            if (f2On)
-                filt[1].process (bL, bR, fmSrc[1][i]);
-            bL *= fGainL[1];
-            bR *= fGainR[1];
-
-
+        for (int i = 0; i < n; ++i)
+        {
+            const float aL = in1L[i], aR = in1R[i], bL = in2L[i], bR = in2R[i];
             envV += envStep;
             if (stealing)
                 fade = std::max (0.0f, fade + fadeStep);

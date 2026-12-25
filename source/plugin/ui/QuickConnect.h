@@ -1,12 +1,12 @@
 #pragma once
 
-// Quick connect (v0.9): click a control that can be modulated and a small "+" appears
-// beside it. Click the "+" and a panel opens beside the control with one slider per
-// envelope, LFO, function and random source (12), in the source colours. Moving a slider
-// up or down connects that source to the control with that amount (a route that is
-// already there shows its amount and is edited). Back to 0 on release removes the
-// connection; double-click removes it too; Shift = fine; the mouse wheel nudges.
-// Esc, a click elsewhere or the "+" again closes it.
+// Quick connect: click a control that can be modulated and a small "+" appears beside it.
+// Click the "+" and the mod strip itself becomes the connector (v0.9.1; v0.9 had a pop-up):
+// drag any of its 24 tiles up to connect that source with a positive amount, down for a
+// negative one. A source that is already connected shows its amount and is edited. Back to 0
+// on release removes the connection; double-click removes it too; Shift = fine; the mouse
+// wheel nudges; a plain click opens the source's tab. Clicking another control moves the
+// "+" and the strip to that one. Esc, the "+" again or a click elsewhere ends it.
 
 #include "Widgets.h"
 
@@ -18,13 +18,15 @@ class QuickConnect final : public juce::Component
 public:
     explicit QuickConnect (UiContext& c);
 
-    std::function<bool()> blocked; // browser open, a drag going on...
+    std::function<bool()> blocked;                          // browser open, a drag going on...
+    std::function<juce::Rectangle<int> (int src)> tileBounds; // a source's tile, in this component
+    std::function<void (int src)> onSourceClicked;          // a click without a drag
 
-    void showPlus (juce::Component& target); // after a click on a control (another target: moves there)
-    void openPanel();                        // as if the "+" were clicked
-    void hide();                             // plus and panel
+    void showPlus (juce::Component& target); // after a click on a control (while connecting: moves there)
+    void startConnecting();                  // as if the "+" were clicked
+    void hide();                             // ends everything
     void tick();                             // ~30 Hz from the editor: follow the target, refresh amounts
-    bool isPanelOpen() const noexcept { return panelOpen; }
+    bool isConnecting() const noexcept { return connecting; }
     bool isPlusShown() const noexcept { return target != nullptr; }
     juce::Component* getTarget() const noexcept { return target.getComponent(); }
 
@@ -38,35 +40,35 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
-    static constexpr int kNumSources = 12;
-    static int sourceAt (int index); // Env Amp, Env 2, Env 3, LFO 1-3, Function 1-3, Random 1-3
-
-    // Tests: move a slider to `amount` and let go (same path as a drag).
+    // Tests: move a tile to `amount` and let go (same path as a drag).
     void setAmountForTest (int src, float amount);
 
 private:
+    static constexpr int kNum = cs::NumModSources;
+    static constexpr int kNameH = 22; // the strip's own names stay visible
+
     UiContext& ctx;
     juce::Component::SafePointer<juce::Component> target;
-    bool panelOpen = false;
-    juce::Rectangle<float> plus;
-    juce::Rectangle<int> panel;
-    juce::Rectangle<float> closeBtn;
-    juce::Rectangle<float> tracks[kNumSources];
-    float amounts[kNumSources] {};
-    bool connected[kNumSources] {};
+    bool connecting = false;
+    juce::Rectangle<float> plus, dial;
+    juce::Rectangle<int> tile[kNum], strip, banner;
+    float amounts[kNum] {};
+    bool connected[kNum] {};
     int hoverIndex = -1, dragIndex = -1;
-    bool hoverPlus = false, hoverClose = false, dragMoved = false;
+    bool hoverPlus = false, dragMoved = false;
     float dragStart = 0.0f;
     int wheelIndex = -1;
-    uint32_t wheelAt = 0;
+    juce::uint32 wheelAt = 0;
     juce::String lastKey;
 
     ModTarget* modTarget() const;
+    juce::String targetName() const;
     void layout();
     void readAmounts();
-    int sliderAt (juce::Point<float>) const;
-    void setAmount (int index, float amount, bool record);
-    void finishEdit (int index); // one undo step; 0 = remove the connection
+    int tileAt (juce::Point<float>) const;
+    void setAmount (int src, float amount);
+    void finishEdit (int src); // one undo step; 0 = remove the connection
+    void remove (int src);
 };
 
 } // namespace ui

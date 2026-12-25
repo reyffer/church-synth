@@ -80,12 +80,18 @@ namespace
 inline float mixDW (float dry, float wet, float m) noexcept { return dry + m * (wet - dry); }
 // Equal-power dry/wet: for echoes, reverbs and choruses, whose wet signal is
 // decorrelated from the dry one, so inserting them keeps the loudness steady.
-inline float mixEP (float dry, float wet, float m) noexcept
+struct MixEP
 {
-    const auto& sine = SineTable::get();
-    const float q = 0.25f * std::clamp (m, 0.0f, 1.0f); // sin/cos of (pi/2 * m)
-    return dry * sine (q + 0.25f) + wet * sine (q);
-}
+    float dryGain, wetGain;
+    explicit MixEP (float m) noexcept
+    {
+        const auto& sine = SineTable::get();
+        const float q = 0.25f * std::clamp (m, 0.0f, 1.0f); // sin/cos of (pi/2 * m)
+        dryGain = sine (q + 0.25f);
+        wetGain = sine (q);
+    }
+    float operator() (float dry, float wet) const noexcept { return dry * dryGain + wet * wetGain; }
+};
 
 // Width on a wet stereo pair (0 = mono, 1 = as is).
 inline void applyWidth (float& l, float& r, float w) noexcept
@@ -172,6 +178,7 @@ public:
             lowCut.set (filt::prewarp (expMap (p[3], 20.0f, 2000.0f), sampleRate));
             highCut.set (filt::prewarp (expMap (p[4], 1000.0f, 20000.0f), sampleRate));
         }
+        const MixEP mixEP (mix);
         for (int i = 0; i < n; ++i)
         {
             float d = time.next (target);
@@ -203,8 +210,8 @@ public:
                 line[1].push (inR + fb * wr);
             }
             applyWidth (wl, wr, width);
-            l[i] = mixEP (l[i], wl, mix);
-            r[i] = mixEP (r[i], wr, mix);
+            l[i] = mixEP (l[i], wl);
+            r[i] = mixEP (r[i], wr);
         }
     }
 
@@ -251,6 +258,7 @@ public:
         const float ratioL = std::exp2 ((semis - det / 100.0f) / 12.0f), ratioR = std::exp2 ((semis + det / 100.0f) / 12.0f);
         const float hRatio = harmonize == 1 ? 2.0f : 0.5f;
         float* io[2] = { l, r };
+        const MixEP mixEP (mix);
         for (int i = 0; i < n; ++i)
         {
             const float d = time.next (target);
@@ -262,7 +270,7 @@ public:
                     w = 0.7f * (w + harm[ch].process (del, hRatio, spray));
                 w = tone.lp (ch, w);
                 line[ch].push (io[ch][i] + fb * softClip (w));
-                io[ch][i] = mixEP (io[ch][i], w, mix);
+                io[ch][i] = mixEP (io[ch][i], w);
             }
         }
     }
@@ -310,6 +318,7 @@ public:
         shimmerFb = 0.0f;
         duckEnv = 0.0f;
         tailEnv = 0.0f;
+        hold = 1.0f;
         lastBright = -1.0f;
     }
 
@@ -348,6 +357,8 @@ public:
             modInc[k] = s.modRate * kModRate[k] / sampleRate;
         const float duckRel = std::exp (-1.0f / (0.25f * sampleRate));
         tailRel = std::exp (-1.0f / (0.3f * sampleRate));
+        const float holdUp = 1.0f - std::exp (-1.0f / (0.03f * sampleRate));
+        const float holdDown = 1.0f - std::exp (-1.0f / (std::clamp (0.25f * s.decay, 0.5f, 2.5f) * sampleRate));
         const float bright = std::clamp (s.brightness, 0.0f, 1.0f);
         if (bright != lastBright)
         {
@@ -356,6 +367,7 @@ public:
         }
         const auto& sine = SineTable::get();
 
+        const MixEP mixEP (s.mix);
         for (int i = 0; i < n; ++i)
         {
             float in = 0.5f * (l[i] + r[i]);
@@ -376,40 +388,47 @@ public:
                     early += x * ((k & 1) ? -0.5f : 0.5f);
             }
 
-            float o[8];
-            for (int k = 0; k < 8; ++k)
+            // The (slow) modulation is computed every 16 samples and ramped in between.
+            if (modDepth > 0.0f && modCount == 0)
+                for (int k = 0; k < 8; ++k)
+                {
+                    modPhase[k] += modInc[k] * 16.0f;
+                    modPhase[k] -= std::floor (modPhase[k]);
+                    const float target = modDepth * (0.5f + 0.5f * sine (modPhase[k]));
+                    modStep[k] = (target - modNow[k]) * (1.0f / 16.0f);
+                }
+            modCount = (modCount + 1) & 15;
+
+            // The 8 lines, four at a time: modulated read, high-frequency damping.
+            f4 o4[2];
+            for (int h = 0; h < 2; ++h)
             {
-                float d = len[k];
+                f4 d = f4::load (len + 4 * h);
                 if (modDepth > 0.0f)
                 {
-                    // The (slow) modulation is computed every 16 samples and ramped in between.
-                    if (modCount == 0)
-                    {
-                        modPhase[k] += modInc[k] * 16.0f;
-                        modPhase[k] -= std::floor (modPhase[k]);
-                        const float target = modDepth * (0.5f + 0.5f * sine (modPhase[k]));
-                        modStep[k] = (target - modNow[k]) * (1.0f / 16.0f);
-                    }
-                    modNow[k] += modStep[k];
-                    d += modNow[k];
+                    const f4 m = f4::load (modNow + 4 * h) + f4::load (modStep + 4 * h);
+                    m.store (modNow + 4 * h);
+                    d += m;
                 }
-                o[k] = lines[k].read (d);
-                damp[k] += dampCoef * (o[k] - damp[k]); // high-frequency damping
-                o[k] = damp[k];
+                const Delay* const four[4] = { &lines[4 * h], &lines[4 * h + 1], &lines[4 * h + 2], &lines[4 * h + 3] };
+                const f4 old = f4::load (damp + 4 * h);
+                o4[h] = old + f4 (dampCoef) * (Delay::read4 (four, d) - old);
+                o4[h].store (damp + 4 * h);
             }
-            modCount = (modCount + 1) & 15;
+            const float* const o = damp;
 
             // Hadamard 8x8 mixing (fast Walsh-Hadamard transform), energy-preserving.
             float h[8];
-            for (int k = 0; k < 8; ++k) h[k] = o[k];
-            for (int len2 = 1; len2 < 8; len2 <<= 1)
-                for (int j = 0; j < 8; j += len2 << 1)
-                    for (int m = j; m < j + len2; ++m)
-                    {
-                        const float u = h[m], v = h[m + len2];
-                        h[m] = u + v;
-                        h[m + len2] = u - v;
-                    }
+            (o4[0] + o4[1]).store (h);
+            (o4[0] - o4[1]).store (h + 4);
+            for (int j = 0; j < 8; j += 4)
+            {
+                const float a0 = h[j] + h[j + 1], a1 = h[j] - h[j + 1], a2 = h[j + 2] + h[j + 3], a3 = h[j + 2] - h[j + 3];
+                h[j] = a0 + a2;
+                h[j + 1] = a1 + a3;
+                h[j + 2] = a0 - a2;
+                h[j + 3] = a1 - a3;
+            }
             const float norm = 0.35355339f; // 1/sqrt(8)
             for (int k = 0; k < 8; ++k)
                 lines[k].push (x * ((k & 1) ? -0.5f : 0.5f) + gain[k] * h[k] * norm);
@@ -428,7 +447,11 @@ public:
                 tailEnv = e > tailEnv ? e : tailEnv * tailRel;
                 const float over = tailEnv / kShimmerCeiling;
                 const float fbGain = over > 1.0f ? 1.0f / (over * over) : 1.0f;
-                shimmerFb = softClip (0.5f * (sl + sr2)) * fbGain;
+                // The loop can have more gain than it loses, which is the slow bloom while
+                // notes are fed in. Without input it would sing on for ever, so the feedback
+                // then fades and the tail dies away like any reverb's.
+                hold += ((duckEnv > 0.002f ? 1.0f : 0.0f) - hold) * (duckEnv > 0.002f ? holdUp : holdDown);
+                shimmerFb = softClip (0.5f * (sl + sr2)) * fbGain * hold;
             }
             wl += 0.35f * early;
             wr -= 0.35f * early;
@@ -444,8 +467,8 @@ public:
                 wr = tilt.tick (1, wr);
             }
             applyWidth (wl, wr, s.width);
-            l[i] = mixEP (l[i], wl, s.mix);
-            r[i] = mixEP (r[i], wr, s.mix);
+            l[i] = mixEP (l[i], wl);
+            r[i] = mixEP (r[i], wr);
         }
     }
 
@@ -459,7 +482,7 @@ private:
     Biquad tilt;
     float lastBright = -1.0f;
     PitchShifter shifter[2];
-    float shimmerFb = 0.0f, duckEnv = 0.0f, tailEnv = 0.0f, tailRel = 0.9999f;
+    float shimmerFb = 0.0f, duckEnv = 0.0f, tailEnv = 0.0f, tailRel = 0.9999f, hold = 1.0f; // hold: see shimmer
     static constexpr float kShimmerCeiling = 0.3f;
 };
 
@@ -964,6 +987,7 @@ public:
         const float norm = 1.3f / std::sqrt ((float) voices);
         // Width: 0 = both sides hear the average of the two sets (mono); 1 = each its own.
         const float a = 0.5f + 0.5f * width, b = 0.5f - 0.5f * width;
+        const MixEP mixEP (mix);
         for (int i = 0; i < n; ++i)
         {
             const float in = 0.5f * (l[i] + r[i]);
@@ -986,8 +1010,8 @@ public:
             }
             wl = hc.lp (0, wl); wl -= lc.lp (0, wl);
             wr = hc.lp (1, wr); wr -= lc.lp (1, wr);
-            l[i] = mixEP (l[i], wl, mix);
-            r[i] = mixEP (r[i], wr, mix);
+            l[i] = mixEP (l[i], wl);
+            r[i] = mixEP (r[i], wr);
         }
     }
 
@@ -1025,6 +1049,7 @@ public:
         // Stereo: the right side's voices run on their own LFO, a little faster and
         // offset between the left voices, so the two sides never move together.
         const float hzR = hz * (1.0f + 0.09f * stereo);
+        const MixEP mixEP (mix);
         for (int i = 0; i < n; ++i)
         {
             lfo.tick (hz, sampleRate);
@@ -1045,7 +1070,7 @@ public:
                 w /= std::sqrt ((float) voices);
                 line[ch].push (io[ch][i] + feedback * softClip (fb[ch]));
                 fb[ch] = w;
-                io[ch][i] = mixEP (io[ch][i], w, mix);
+                io[ch][i] = mixEP (io[ch][i], w);
             }
         }
     }
@@ -1106,6 +1131,7 @@ public:
             lift.shelf (8000.0f, 4.0f * bright, sampleRate, true);
             lastBright = bright;
         }
+        const MixEP mixEP (mix);
         for (int i = 0; i < n; ++i)
         {
             lfo.tick (hz, sampleRate, true);
@@ -1116,8 +1142,8 @@ public:
             wl = lift.tick (0, post.tick (0, wl));
             wr = lift.tick (1, post.tick (1, wr));
             applyWidth (wl, wr, width);
-            l[i] = mixEP (l[i], wl, mix);
-            r[i] = mixEP (r[i], wr, mix);
+            l[i] = mixEP (l[i], wl);
+            r[i] = mixEP (r[i], wr);
         }
     }
 
@@ -1319,6 +1345,7 @@ public:
         const float base = 0.0012f * sampleRate, hornDepth = 0.00045f * sampleRate, drumDepth = 0.00025f * sampleRate;
         const float hornInc = hornHz / sampleRate, drumInc = drumHz / sampleRate;
         auto& sine = SineTable::get();
+        const MixEP mixEP (mix);
         for (int i = 0; i < n; ++i)
         {
             float x = 0.5f * (l[i] + r[i]);
@@ -1340,8 +1367,8 @@ public:
                 const float drum = line[1].read (base + drumDepth * ds) * (1.0f - 0.3f * (0.5f - 0.5f * dc));
                 out[ch] = cab.lp (ch, 1.25f * (hornLevel * horn + drumLevel * drum));
             }
-            l[i] = mixEP (l[i], out[0], mix);
-            r[i] = mixEP (r[i], out[1], mix);
+            l[i] = mixEP (l[i], out[0]);
+            r[i] = mixEP (r[i], out[1]);
         }
     }
 

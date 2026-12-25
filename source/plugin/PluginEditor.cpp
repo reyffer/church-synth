@@ -391,10 +391,12 @@ public:
             auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this);
             return browser.isVisible() || appearance.isVisible() || ctx.draggingSource >= 0 || (dnd != nullptr && dnd->isDragAndDropActive());
         };
+        quick.tileBounds = [this] (int src) { return getLocalArea (&strip, strip.tileBounds (src)); };
+        quick.onSourceClicked = [this] (int src) { tabs.showTabForSource (src); };
         wheels.tileBounds = [this] (int s) { return getLocalArea (&strip, strip.tileBounds (s)).toFloat(); };
         wheels.blocked = [this] {
             auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this);
-            return browser.isVisible() || appearance.isVisible() || ctx.draggingSource >= 0 || quick.isPanelOpen() || (dnd != nullptr && dnd->isDragAndDropActive());
+            return browser.isVisible() || appearance.isVisible() || ctx.draggingSource >= 0 || quick.isConnecting() || (dnd != nullptr && dnd->isDragAndDropActive());
         };
         ctx.openWheels = [this] (juce::Component& target, int src) { wheels.open (target, src); };
         fx.setVisible (false);
@@ -427,9 +429,9 @@ public:
             text = "Mod wheels: hover one to see the range it sweeps; drag it up/down to change the amount (Shift = fine), "
                    "double-click to remove, right-click for more";
         if (c == &quick)
-            text = quick.isPanelOpen() ? "Quick connect: drag a slider up or down to connect that envelope, LFO, function or random source "
-                                         "(Shift = fine). Back to 0 or double-click removes it. Esc or the + closes the panel"
-                                       : "Quick connect: click to show a slider for every envelope, LFO, function and random source";
+            text = quick.isConnecting() ? "Quick connect: drag a source up for a positive amount, down for a negative one (Shift = fine). "
+                                          "Back to 0 or double-click removes it. Click another knob to connect that one. Esc or the + ends it"
+                                        : "Quick connect: click the +, then drag any source in the strip below up or down to connect it to this control";
         for (; c != nullptr && c != this && c != &wheels && c != &quick; c = c->getParentComponent())
         {
             const auto id = c->getProperties()["paramId"].toString();
@@ -861,7 +863,7 @@ bool ChurchSynthEditor::quickConnectForTest (const juce::String& paramId, bool o
     }
     root->quick.showPlus (*found);
     if (openPanel)
-        root->quick.openPanel();
+        root->quick.startConnecting();
     root->quick.tick();
     return true;
 }

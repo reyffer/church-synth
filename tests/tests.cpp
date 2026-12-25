@@ -1961,6 +1961,139 @@ static void testIdleSkip()
     CHECK (pk > 1.0e-3f, "idle: a note wakes it at once");
 }
 
+// v0.9.1: the synth must not fall asleep between two repeats of a long echo.
+static void testIdleWaitsForEcho()
+{
+    FxRig rig;
+    auto& s = *rig.core;
+    rig.setSlot (0, fx::FxDelay);
+    s.params.fx.slot[0].p[0] = 0.9f; // about 0.94 s
+    s.params.ampEnv.attack = 0.0f;
+    s.params.ampEnv.release = 0.02f;
+    std::vector<float> l (512), r (512);
+    s.noteOn (60, 1.0f);
+    for (int i = 0; i < 8; ++i) s.render (l.data(), r.data(), 512);
+    s.noteOff (60);
+    float pk = 0.0f;
+    for (int i = 0; i < 130; ++i) // up to ~1.4 s
+    {
+        s.render (l.data(), r.data(), 512);
+        if (i > 40)
+            for (float v : l) pk = std::max (pk, std::abs (v));
+    }
+    CHECK (pk > 1.0e-2f, "idle: the first repeat of a long echo is heard");
+}
+
+// v0.9.1: the shimmer blooms while notes play but must die away once they stop (v0.9.0 sang
+// on at full level for ever), at any setting.
+static void testShimmerDies()
+{
+    for (float shimmer : { 0.3f, 0.6f, 1.0f })
+        for (float decay : { 0.6f, 0.8f })
+        {
+            auto e = fx::makeEffect (fx::FxShimmer, 48000.0f);
+            float p[fx::kFxParams];
+            for (int k = 0; k < fx::kFxParams; ++k)
+                p[k] = fx::fxInfo (fx::FxShimmer).defaults[(size_t) k];
+            p[1] = shimmer;
+            p[3] = decay;
+            fx::FxContext ctx;
+            float l[256], r[256], pk = 0.0f, during = 0.0f;
+            for (int b = 0; b < 48000 * 34 / 256; ++b)
+            {
+                const bool on = b < 48000 * 4 / 256;
+                for (int i = 0; i < 256; ++i)
+                    l[i] = r[i] = on ? 0.2f * std::sin (0.03f * (float) (b * 256 + i)) : 0.0f;
+                e->process (l, r, 256, p, false, ctx);
+                if (on || b > 48000 * 33 / 256)
+                    for (float v : l)
+                        (on ? during : pk) = std::max (on ? during : pk, std::abs (v));
+            }
+            CHECK (during > 0.05f && pk < 1.0e-3f, "shimmer: the tail dies away within 30 s");
+        }
+}
+
+// v0.9.1: an arp with no key held goes idle, and plays again at once.
+static void testIdleArp()
+{
+    auto core = std::make_unique<SynthCore>();
+    auto& s = *core;
+    s.setSampleRate (48000.0f);
+    s.params.seq.on = true;
+    s.params.ampEnv.release = 0.05f;
+    std::vector<float> l (512), r (512);
+    s.noteOn (60, 1.0f);
+    for (int i = 0; i < 50; ++i) s.render (l.data(), r.data(), 512);
+    s.noteOff (60);
+    const auto before = s.idleBlocks;
+    for (int i = 0; i < 400; ++i) s.render (l.data(), r.data(), 512);
+    CHECK (s.idleBlocks > before + 100, "idle: an arp without keys sleeps");
+    s.noteOn (64, 1.0f);
+    float pk = 0.0f;
+    for (int i = 0; i < 4; ++i)
+    {
+        s.render (l.data(), r.data(), 512);
+        for (float v : l) pk = std::max (pk, std::abs (v));
+    }
+    CHECK (pk > 1.0e-3f, "idle: the arp starts again with the next key");
+}
+
+// v0.9.1: the one- and four-lane oscillator banks give what BlepOscillator gives, for every
+// wave, with a moving pitch and with hard sync.
+template <typename V>
+static void testBlepBank (const char* what)
+{
+    constexpr int W = kLanes<V>;
+    for (int wave = 0; wave < 5; ++wave)
+        for (int sync = 0; sync < 2; ++sync)
+        {
+            BlepOscillator ref[W], refMaster[W], own[W], ownMaster[W];
+            BlepOscillator *po[W], *pm[W];
+            float worst = 0.0f;
+            for (int k = 0; k < W; ++k)
+            {
+                ref[k].reset (0.13f * (float) k);
+                own[k].reset (0.13f * (float) k);
+                refMaster[k].reset (0.21f * (float) k);
+                ownMaster[k].reset (0.21f * (float) k);
+                po[k] = &own[k];
+                pm[k] = &ownMaster[k];
+            }
+            for (int blk = 0; blk < 200; ++blk)
+            {
+                float incM[W], inc[W];
+                for (int k = 0; k < W; ++k)
+                {
+                    incM[k] = 0.011f + 0.017f * (float) k;
+                    inc[k] = incM[k] * 1.7f;
+                }
+                auto fm = [&] (int i) { return 1.0f + 0.3f * std::sin (0.05f * (float) (blk * kBlock + i)); };
+                V out[kBlock], tmp[kBlock], wrap[kBlock];
+                BlepBank<V> m, b;
+                m.load (pm, W);
+                b.load (po, W);
+                m.run (WaveSaw, 0.5f, kBlock, true, [&] (int) { return V::load (incM); }, tmp, wrap);
+                b.run (wave, 0.3f, kBlock, false, [&] (int i) { return V::load (inc) * V (fm (i)); }, out, nullptr, sync ? wrap : nullptr);
+                m.store (pm, W);
+                b.store (po, W);
+                for (int i = 0; i < kBlock; ++i)
+                {
+                    float got[W];
+                    out[i].store (got);
+                    for (int k = 0; k < W; ++k)
+                    {
+                        refMaster[k].tick (incM[k], WaveSaw, 0.5f);
+                        const float want = ref[k].tick (inc[k] * fm (i), wave, 0.3f, sync ? refMaster[k].lastWrapD : -1.0f);
+                        worst = std::max (worst, std::abs (want - got[k]));
+                    }
+                }
+            }
+            CHECK (worst < 0.02f, what); // rounding only (steep corners move by a fraction of a sample)
+            if (worst >= 0.002f)
+                std::printf ("  %s wave %d sync %d: worst %.5f\n", what, wave, sync, worst);
+        }
+}
+
 // --- Organ engine (Milestone 8) ---------------------------------------------------------
 // Magnitude of frequency f in x (single-bin DFT with a Hann window).
 static constexpr double kTwoPiD = 6.283185307179586;
@@ -2517,6 +2650,11 @@ int main()
     testInstantAttackAndWidth();
     testNoiseSwapMidNote();
     testIdleSkip();
+    testIdleWaitsForEcho();
+    testIdleArp();
+    testShimmerDies();
+    testBlepBank<f1> ("oscillator bank, one lane");
+    testBlepBank<f4> ("oscillator bank, four lanes");
     testFxPowerSwitch();
     testOutputLimiter();
     testUnisonKeepsLevel();

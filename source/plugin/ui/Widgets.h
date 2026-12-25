@@ -129,7 +129,12 @@ public:
     bool isDrawbar() const noexcept { return drawbar; }
     // Fader look (ADSR bars): a vertical bar filled from the bottom, label below.
     // Drag up/down (Shift = fine), double-click = default. Modulation works as on a knob.
-    void setFader (juce::Colour fillColour);
+    // maxValue > 0: the fader gets its own time scale, like an analog synth's ADSR sliders:
+    // 0 .. maxValue, cubic (fine at the bottom, long at the top); a longer value sits at the
+    // top. 0 = the knob's scale.
+    void setFader (juce::Colour fillColour, float maxValue = 0.0f);
+    static float faderToValue (float pos, float maxValue) noexcept { return maxValue * pos * pos * pos; }
+    static float valueToFader (float v, float maxValue) noexcept { return std::cbrt (juce::jlimit (0.0f, 1.0f, v / maxValue)); }
     bool isFader() const noexcept { return fader; }
     bool isVertical() const noexcept { return drawbar || fader; }
     float livePosition() const noexcept { return livePos; } // modulated position 0..1, or -1 (tests)
@@ -172,7 +177,10 @@ private:
     bool hover = false, dropHover = false;
     bool drawbar = false, fader = false, barDragging = false;
     juce::Colour barHead;
-    float barStart = 0.0f;
+    float barStart = 0.0f, faderMax = 0.0f;
+    bool barMoved = false;
+    float faderPos (float value); // fader mode: 0..1 up the slot
+    float faderPosOfKnob (float knobPos); // from a knob position 0..1 (modulation)
     std::unique_ptr<juce::ParameterAttachment> barAtt;
     juce::Rectangle<float> barTrack() const; // drawbar / fader mode: the slot the bar slides in
     float livePos = -1.0f; // live modulated position (0..1) or -1 when not modulated / being dragged

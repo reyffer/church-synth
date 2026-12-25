@@ -96,57 +96,57 @@ public:
 
         const float gainNorm = unison::unisonNorm (p, count);
         const float engVol = p.volume;
-        const int wave1 = p.osc[0].wave, wave2 = p.osc[1].wave, wave3 = p.osc[2].wave;
 
-        float pk1 = 0.0f, pk2 = 0.0f, pk3 = 0.0f, pkN = 0.0f;
+        BlockInfo k;
+        k.n = n;
+        k.need[0] = need1;
+        k.need[1] = need2;
+        k.need[2] = need3;
+        k.fm[0] = fm1;
+        k.fm[1] = fm2;
+        k.sync = need2 && p.sync;
+        k.usesFm = usesFm;
+        k.modNoise = modNoise;
+        k.extMod = extMod;
+        k.metering = meter != nullptr;
+        for (int o = 0; o < kNumOscs; ++o)
+        {
+            k.wave[o] = p.osc[(size_t) o].wave;
+            k.duty[o] = duty[o];
+        }
+        k.vol[0] = vol1;
+        k.vol[1] = vol2;
+        k.vol[2] = vol3;
+        if (needNoise)
+            for (int i = 0; i < n; ++i)
+                k.nz[i] = noise.tick();
+        // Four unison voices at a time (a single one alone), one oscillator after the other.
+        for (int g = 0; g < count; g += 4)
+        {
+            const int lanes = std::min (4, count - g);
+            if (lanes == 1)
+                renderVoices<f1> (k, g, 1, inc, panL, panR);
+            else
+                renderVoices<f4> (k, g, lanes, inc, panL, panR);
+        }
+
         for (int i = 0; i < n; ++i)
         {
-            const float nz = needNoise ? noise.tick() : 0.0f;
-            float sumL = 0.0f, sumR = 0.0f;
-            float a1 = 0.0f, a2 = 0.0f, a3 = 0.0f; // each oscillator summed over unison (meters)
-
-            for (int u = 0; u < count; ++u)
-            {
-                auto* o = osc[u];
-                const float o3 = need3 ? o[2].tick (inc[u][2], wave3, duty[2]) : 0.0f;
-                const float mod = extMod != nullptr ? extMod[i] : o3 + modNoise * (nz - o3);
-
-                float o1 = 0.0f, wrapD = -1.0f;
-                if (need1)
-                {
-                    const float i1 = std::clamp (inc[u][0] * (1.0f + fm1 * mod), 0.0f, 0.45f);
-                    o1 = o[0].tick (i1, wave1, duty[0]);
-                    wrapD = o[0].lastWrapD;
-                }
-
-                float o2 = 0.0f;
-                if (need2)
-                {
-                    const float i2 = std::clamp (inc[u][1] * (1.0f + fm2 * mod), 0.0f, 0.45f);
-                    o2 = o[1].tick (i2, wave2, duty[1], p.sync ? wrapD : -1.0f);
-                }
-
-                const float s = o1 * vol1 + o2 * vol2 + o3 * vol3;
-                sumL += s * panL[u];
-                sumR += s * panR[u];
-                a1 += o1;
-                a2 += o2;
-                a3 += o3;
-            }
-            if (meter != nullptr)
-            {
-                pk1 = std::max (pk1, std::abs (a1));
-                pk2 = std::max (pk2, std::abs (a2));
-                pk3 = std::max (pk3, std::abs (a3));
-                pkN = std::max (pkN, std::abs (nz));
-            }
-
-            const float nOut = nz * p.noiseVolume;
-            const float l = sumL * gainNorm + nOut, r = sumR * gainNorm + nOut;
+            const float nOut = k.nz[i] * p.noiseVolume;
+            const float l = k.sumL[i] * gainNorm + nOut, r = k.sumR[i] * gainNorm + nOut;
             outL[i] += l * engVol;
             outR[i] += r * engVol;
             modOut[i] = 0.5f * (l + r);
         }
+        float pk1 = 0.0f, pk2 = 0.0f, pk3 = 0.0f, pkN = 0.0f;
+        if (meter != nullptr)
+            for (int i = 0; i < n; ++i)
+            {
+                pk1 = std::max (pk1, std::abs (k.each[0][i]));
+                pk2 = std::max (pk2, std::abs (k.each[1][i]));
+                pk3 = std::max (pk3, std::abs (k.each[2][i]));
+                pkN = std::max (pkN, std::abs (k.nz[i]));
+            }
         if (meter != nullptr)
         {
             // Unison sub-voices are panned; about 0.7 of the sum reaches each side.
@@ -159,6 +159,88 @@ public:
     }
 
 private:
+    struct BlockInfo
+    {
+        int n = 0, wave[kNumOscs] {};
+        bool need[kNumOscs] {}, sync = false, usesFm = false, metering = false;
+        float duty[kNumOscs] {}, vol[kNumOscs] {}, fm[2] {}, modNoise = 0.0f;
+        const float* extMod = nullptr;
+        float nz[kBlock] {};                              // the noise
+        float sumL[kBlock] {}, sumR[kBlock] {};           // out: the panned mix
+        float each[kNumOscs][kBlock] {};                  // out: each oscillator over unison (meters)
+    };
+
+    // Unison voices first .. first + lanes - 1.
+    template <typename V>
+    void renderVoices (BlockInfo& k, int first, int lanes, const float (&inc)[kMaxUnison][kNumOscs],
+                       const float* panL, const float* panR) noexcept
+    {
+        constexpr int W = kLanes<V>;
+        const int n = k.n;
+        V out[kNumOscs][kBlock], mod[kBlock], wrap[kBlock];
+        auto runOsc = [&] (int o, V* wrapOut, const V* syncIn) {
+            float in[W] {};
+            BlepOscillator* lane[W] {};
+            for (int j = 0; j < lanes; ++j)
+            {
+                in[j] = inc[first + j][o];
+                lane[j] = &osc[first + j][o];
+            }
+            BlepBank<V> bank;
+            bank.load (lane, lanes);
+            const V base = V::load (in);
+            if (const float fm = o < 2 ? k.fm[o] : 0.0f; fm > 0.0f)
+                bank.run (k.wave[o], k.duty[o], n, false, [&] (int i) {
+                    return min4 (max4 (base * (V (1.0f) + V (fm) * mod[i]), V (0.0f)), V (0.45f));
+                }, out[o], wrapOut, syncIn);
+            else
+                bank.run (k.wave[o], k.duty[o], n, true, [&] (int) { return base; }, out[o], wrapOut, syncIn);
+            bank.store (lane, lanes);
+        };
+        if (k.need[2])
+            runOsc (2, nullptr, nullptr);
+        if (k.usesFm) // the modulator: the other engine, or Osc 3 <-> noise
+            for (int i = 0; i < n; ++i)
+            {
+                const V o3 = k.need[2] ? out[2][i] : V (0.0f);
+                mod[i] = k.extMod != nullptr ? V (k.extMod[i]) : o3 + V (k.modNoise) * (V (k.nz[i]) - o3);
+            }
+        if (k.need[0])
+            runOsc (0, k.sync ? wrap : nullptr, nullptr);
+        if (k.need[1])
+            runOsc (1, nullptr, k.sync ? wrap : nullptr); // hard sync: restarts exactly where Osc 1 wraps
+
+        float pl[W] {}, pr[W] {}, on[W] {};
+        for (int j = 0; j < lanes; ++j)
+        {
+            pl[j] = panL[first + j];
+            pr[j] = panR[first + j];
+            on[j] = 1.0f;
+        }
+        const V pL = V::load (pl), pR = V::load (pr);
+        V mix[kBlock];
+        for (int i = 0; i < n; ++i)
+            mix[i] = V (0.0f);
+        for (int o = 0; o < kNumOscs; ++o)
+            if (k.need[o])
+            {
+                const V vol (k.vol[o]);
+                for (int i = 0; i < n; ++i)
+                    mix[i] += out[o][i] * vol;
+                if (k.metering)
+                {
+                    const V used = V::load (on);
+                    for (int i = 0; i < n; ++i)
+                        k.each[o][i] += sum4 (out[o][i] * used);
+                }
+            }
+        for (int i = 0; i < n; ++i)
+        {
+            k.sumL[i] += sum4 (mix[i] * pL);
+            k.sumR[i] += sum4 (mix[i] * pR);
+        }
+    }
+
     float sampleRate = 48000.0f;
     BlepOscillator osc[kMaxUnison][kNumOscs];
     float driftOffset[kMaxUnison][kNumOscs] {};

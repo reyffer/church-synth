@@ -536,10 +536,12 @@ void SynthCore::render (float* outL, float* outR, int n) noexcept
     gParams = &modulatedGlobalParams();
     updateSeqState();
 
-    if (! params.seq.on && ! seq.busy())
+    // (An arp / sequence with no key held has nothing to do either; it finds its place
+    // again from the song position, or starts at step 1, when a key goes down.)
+    if (! seq.busy() && (! params.seq.on || seq.numKeys() == 0))
     {
         // Idle: no voice sounding and the output (FX tails included) has been below
-        // -100 dBFS for a while -> skip the voices and FX entirely. A note-on wakes it.
+        // -80 dBFS for a while (longer with echoes on) -> skip the voices and FX entirely. A note-on wakes it.
         if (silentSamples >= idleAfter && ! anyVoiceActive())
         {
             std::memset (outL, 0, sizeof (float) * (size_t) n);
@@ -579,6 +581,9 @@ bool SynthCore::anyVoiceActive() const noexcept
     return false;
 }
 
+// Below this the tail is inaudible under anything (-80 dBFS after the master volume).
+static constexpr float kSilence = 1.0e-4f;
+
 void SynthCore::trackSilence (const float* outL, const float* outR, int n) noexcept
 {
     float pk = 0.0f;
@@ -587,8 +592,17 @@ void SynthCore::trackSilence (const float* outL, const float* outR, int n) noexc
     if (outR != nullptr)
         for (int i = 0; i < n; ++i)
             pk = std::max (pk, std::abs (outR[i]));
-    if (pk < 1.0e-5f && ! anyVoiceActive())
+    if (pk < kSilence && ! anyVoiceActive())
+    {
+        if (silentSamples == 0)
+        {
+            // An echo can be silent between two repeats: wait at least that long.
+            fx::FxContext ctx;
+            ctx.bpm = transport.bpm;
+            idleAfter = (int) ((0.25f + fxRack.longestGap (gParams->fx, ctx)) * sampleRate);
+        }
         silentSamples = std::min (silentSamples + n, 1 << 30);
+    }
     else
         silentSamples = 0;
 }

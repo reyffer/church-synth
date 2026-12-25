@@ -56,7 +56,7 @@ public:
         int size = 1;
         while (size < maxSamples + 4)
             size <<= 1;
-        buf.assign ((size_t) size, 0.0f);
+        buf.assign ((size_t) size + 3, 0.0f); // + 3: the first samples again, so 4 neighbours are always in a row
         mask = size - 1;
         pos = 0;
     }
@@ -66,20 +66,34 @@ public:
     void push (float x) noexcept
     {
         buf[(size_t) pos] = x;
+        if (pos < 3)
+            buf[(size_t) (mask + 1 + pos)] = x;
         pos = (pos + 1) & mask;
     }
     // Reads d samples back from the most recent push (d >= 1).
     float read (float d) const noexcept
     {
-        d = std::clamp (d, 1.0f, (float) (mask - 3));
-        const float rp = (float) pos - d;
-        const int i = (int) std::floor (rp);
-        const float t = rp - (float) i;
-        const float y0 = at (i - 1), y1 = at (i), y2 = at (i + 1), y3 = at (i + 2);
+        float t;
+        const float* const y = around (d, t);
+        const float y0 = y[0], y1 = y[1], y2 = y[2], y3 = y[3];
         const float c1 = 0.5f * (y2 - y0);
         const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
         const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
         return ((c3 * t + c2) * t + c1) * t + y1;
+    }
+    // Four lines read at once (same maths as read()).
+    static f4 read4 (const Delay* const lines[4], f4 delay) noexcept
+    {
+        float d[4], fr[4];
+        delay.store (d);
+        f4 a = f4::load (lines[0]->around (d[0], fr[0])), b = f4::load (lines[1]->around (d[1], fr[1])),
+           c = f4::load (lines[2]->around (d[2], fr[2])), e = f4::load (lines[3]->around (d[3], fr[3]));
+        transpose4 (a, b, c, e);
+        const f4 t = f4::load (fr), half (0.5f);
+        const f4 c1 = half * (c - a);
+        const f4 c2 = a - f4 (2.5f) * b + f4 (2.0f) * c - half * e;
+        const f4 c3 = half * (e - a) + f4 (1.5f) * (b - c);
+        return ((c3 * t + c2) * t + c1) * t + b;
     }
     float readInt (int d) const noexcept { return at (pos - d); }
 
@@ -87,6 +101,15 @@ private:
     std::vector<float> buf;
     int mask = 0, pos = 0;
     float at (int i) const noexcept { return buf[(size_t) (i & mask)]; }
+    // The four samples around a point d samples back, and how far it lies from the second
+    // towards the third.
+    const float* around (float d, float& t) const noexcept
+    {
+        d = std::clamp (d, 1.0f, (float) (mask - 3));
+        const int whole = (int) d;
+        t = 1.0f - (d - (float) whole);
+        return buf.data() + ((pos - whole - 2) & mask);
+    }
 };
 
 // Simple sine/triangle LFO for effects.
