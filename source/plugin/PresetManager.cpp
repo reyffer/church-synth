@@ -2,6 +2,8 @@
 
 #include "generator/Generator.h"
 
+#include <atomic>
+
 #include "dsp/fx/Effects.h"
 
 namespace
@@ -205,8 +207,16 @@ void PresetManager::rescan()
     scanned = true;
 }
 
+static std::atomic<int> presetFiles { 0 }; // bumped by presetFilesChanged()
+void PresetManager::presetFilesChanged() { ++presetFiles; }
+
 const std::vector<PresetInfo>& PresetManager::all()
 {
+    if (const int now = presetFiles.load(); now != seenFiles)
+    {
+        seenFiles = now;
+        scanned = false;
+    }
     if (! scanned)
         rescan();
     return list;

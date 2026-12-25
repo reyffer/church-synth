@@ -3,6 +3,7 @@
 #include "ui/ModWheels.h"
 #include "ui/Help.h"
 #include "ui/GeneratorPanel.h"
+#include "ui/UpdatePanel.h"
 #include "PresetManager.h"
 
 #include <functional>
@@ -387,6 +388,8 @@ public:
         addAndMakeVisible (wheels);
         addAndMakeVisible (quick);
         addChildComponent (appearance);
+        addChildComponent (updates);
+        updates.onClose = [this] { showUpdates (false); };
         appearance.onChange = [this] (const ui::Appearance& a) { ui::applyAppearance (a, this); };
         appearance.onClose = [this] { repaint(); };
         quick.blocked = [this] {
@@ -465,7 +468,8 @@ public:
     {
         // A knob click lights up the sources modulating it; anything else clears that.
         // A click outside the mod wheels closes them (a click on their knob keeps them).
-        if (e.eventComponent == &wheels || e.eventComponent == &quick || appearance.isParentOf (e.eventComponent) || e.eventComponent == &appearance)
+        if (e.eventComponent == &wheels || e.eventComponent == &quick || appearance.isParentOf (e.eventComponent) || e.eventComponent == &appearance
+            || updates.isParentOf (e.eventComponent) || e.eventComponent == &updates)
             return;
         ui::ModTarget* target = nullptr;
         juce::Component* targetComp = nullptr;
@@ -600,6 +604,7 @@ public:
         wheels.setBounds (getLocalBounds());
         quick.setBounds (getLocalBounds());
         appearance.setBounds (getLocalBounds());
+        updates.setBounds (getLocalBounds());
     }
 
     void paint (juce::Graphics& g) override { g.fillAll (ui::col::bg); }
@@ -643,6 +648,19 @@ public:
         generator.setVisible (show);
         top.generatorOpen = show;
         top.refresh();
+    }
+
+    // Main menu > Check for updates / Download preset pack. The panel is the only thing that starts either.
+    void showUpdates (bool show, update::Updater::Job job = update::Updater::Job::None)
+    {
+        updates.setVisible (show);
+        if (show)
+        {
+            updates.toFront (true);
+            updates.start (job);
+        }
+        else if (browser.isVisible())
+            browser.refresh(); // new presets
     }
 
     void showAppearance()
@@ -703,6 +721,7 @@ public:
     ui::QuickConnect quick;
     ui::GeneratorPanel generator;
     AppearancePanel appearance;
+    ui::UpdatePanel updates;
 };
 
 ChurchSynthEditor::ChurchSynthEditor (ChurchSynthProcessor& p) : AudioProcessorEditor (p), proc (p), ctx (p)
@@ -784,6 +803,11 @@ bool ChurchSynthEditor::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0) || k == juce::KeyPress ('y', cmd, 0))
     {
         proc.redo();
+        return true;
+    }
+    if (k == juce::KeyPress::escapeKey && root->updates.isVisible())
+    {
+        root->showUpdates (false);
         return true;
     }
     if (k == juce::KeyPress::escapeKey && root->appearance.isVisible())
@@ -922,6 +946,13 @@ bool ChurchSynthEditor::filterLiveForTest (int filter)
     return live;
 }
 
+void ChurchSynthEditor::showUpdatesForTest (const update::Updater::Status* s)
+{
+    root->showUpdates (s != nullptr);
+    if (s != nullptr)
+        root->updates.show (*s);
+}
+
 bool ChurchSynthEditor::generateForTest (int what, bool variation, int type, int style, uint32_t seed)
 {
     root->showGenerator (what >= 0);
@@ -1005,6 +1036,9 @@ void ChurchSynthEditor::showMenu()
     m.addSubMenu ("Window size", size);
     m.addItem (8, "Appearance...");
     m.addSeparator();
+    m.addItem (10, "Check for updates...");
+    m.addItem (11, "Download preset pack...");
+    m.addSeparator();
     m.addItem (7, "About Church Synth");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&root->top), [this] (int r) {
         if (r == 1) proc.presets().loadInit();
@@ -1012,6 +1046,8 @@ void ChurchSynthEditor::showMenu()
         else if (r == 3) root->browser.saveAs();
         else if (r == 4) root->showBrowser (true);
         else if (r == 9) root->showGenerator (true);
+        else if (r == 10) root->showUpdates (true, update::Updater::Job::Check);
+        else if (r == 11) root->showUpdates (true, update::Updater::Job::Presets);
         else if (r == 5) root->showRoutes();
         else if (r == 6)
         {

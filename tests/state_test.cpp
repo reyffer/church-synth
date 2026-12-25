@@ -6,6 +6,8 @@
 #include "plugin/PluginProcessor.h"
 #include "plugin/PresetManager.h"
 #include "plugin/generator/Generator.h"
+#include "plugin/update/Updater.h"
+#include <juce_cryptography/juce_cryptography.h>
 #include "dsp/fx/Effects.h"
 #include "dsp/Content.h"
 #include "packs/Packs.h"
@@ -327,6 +329,30 @@ static int snapshotEditor (ChurchSynthProcessor& p, const juce::File& dir)
         p.undo();
         expect (p.presetName() == name, "generator: undo brings the last sound back");
         ed->generateForTest (-1, false, -1, -1, 0);
+    }
+    // Updates panel (v0.11): something new, busy, finished.
+    {
+        update::Updater::Status s;
+        s.checked = true;
+        s.latest.version = "0.12.0";
+        s.latest.notes = "- A new thing\n- Another new thing, described in a line long enough to wrap around in the box so the layout can be checked properly\n- A fix";
+        s.latest.presets = { "x", "x", juce::String::repeatedString ("a", 64), 1 };
+        s.previous = "0.10.0";
+        s.packVersion = "2026-12-08";
+        ed->showUpdatesForTest (&s);
+        shot ("updates");
+        s.job = update::Updater::Job::Plugin;
+        s.progress = 0.6f;
+        ed->showUpdatesForTest (&s);
+        shot ("updates_busy");
+        s.job = update::Updater::Job::None;
+        s.waiting = "0.12.0";
+        s.pluginText = "Version 0.12.0 is installed. Quit and reopen your music app to use it.";
+        s.packIsLatest = true;
+        s.presetText = "20 new presets, 35 updated, 516 already up to date. 4 presets you changed were left as you have them: Warm Tines, Sunday Pad, Night Bass, Choir One.";
+        ed->showUpdatesForTest (&s);
+        shot ("updates_done");
+        ed->showUpdatesForTest (nullptr);
     }
     ed->showView (3); shot ("browser");
     ed->showBrowserView (0, {}, true); shot ("browser_all_tags");
@@ -1001,6 +1027,180 @@ static int testGenerator()
     return failures;
 }
 
+// Updates (v0.11), without the network: versions, GitHub's answer, the preset pack's rules,
+// swapping plug-in files and rolling back.
+static int testUpdater()
+{
+    int failures = 0;
+    auto expect = [&failures] (bool ok, const juce::String& what) {
+        if (! ok)
+        {
+            std::printf ("FAIL: updater: %s\n", what.toRawUTF8());
+            ++failures;
+        }
+    };
+    using namespace update;
+    expect (compareVersions ("0.10.0", "0.9.1") > 0 && compareVersions ("v0.11.0", "0.11") == 0 && compareVersions ("0.11.0", "0.11.1") < 0, "version order");
+
+    // GitHub's answer: only files from our own downloads address, with a checksum.
+    Release r;
+    juce::String error;
+    const juce::String hash = juce::String::repeatedString ("a", 64);
+    auto asset = [&hash] (const char* name, const juce::String& url, bool digest) {
+        return "{\"name\":\"" + juce::String (name) + "\",\"size\":5,\"browser_download_url\":\"" + url + "/" + name + "\"" + (digest ? ",\"digest\":\"sha256:" + hash + "\"" : juce::String()) + "}";
+    };
+    const juce::String ours = "https://github.com/reyffer/church-synth/releases/download/v0.12.0";
+    auto json = [] (const juce::StringArray& a) { return "{\"tag_name\":\"v0.12.0\",\"body\":\"New\\r\\nthings\",\"assets\":[" + a.joinIntoString (",") + "]}"; };
+    expect (parseRelease (json ({ asset ("ChurchSynth-Mac-Installer.zip", ours, true), asset ("ChurchSynth-VST3-windows.zip", ours, true), asset ("ChurchSynth-Presets.zip", ours, true) }), r, error)
+                && r.version == "0.12.0" && r.notes == "New\nthings" && r.plugin.isValid() && r.presets.sha256 == hash, "read a release");
+    parseRelease (json ({ asset ("ChurchSynth-Presets.zip", "https://github.com/someone/else/releases/download/v1", true), asset ("ChurchSynth-Mac-Installer.zip", ours, false) }), r, error);
+    expect (! r.presets.isValid() && ! r.plugin.isValid(), "files from elsewhere or without a checksum are refused");
+    expect (! parseRelease ("<html>", r, error) && error.isNotEmpty(), "an answer that isn't a release");
+
+    const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("church-synth-update-test", "");
+    tmp.createDirectory();
+
+    // The preset pack.
+    {
+        auto sha = [] (const juce::String& t) { return juce::SHA256 (t.toUTF8()).toHexString().toLowerCase(); };
+        auto zipOf = [&tmp] (const juce::String& name, const std::vector<std::pair<juce::String, juce::String>>& files) {
+            juce::ZipFile::Builder b;
+            for (const auto& [n, text] : files)
+                b.addEntry (new juce::MemoryInputStream (text.toRawUTF8(), text.getNumBytesAsUTF8(), true), 9, n, juce::Time());
+            const auto f = tmp.getChildFile (name);
+            juce::FileOutputStream out (f);
+            b.writeToStream (out, nullptr);
+            return f;
+        };
+        const auto presets = tmp.getChildFile ("Presets");
+        const auto pack = presets.getChildFile ("Pack A");
+        const auto first = installPresetPack (zipOf ("1.zip", { { "manifest.txt", "version 2026-01-01\n" + sha ("one") + "\n" + sha ("two") + "\n" }, { "Pack A/One.csp", "one" }, { "Pack A/Two.csp", "two" } }), presets);
+        expect (first.error.isEmpty() && first.added == 2 && pack.getChildFile ("One.csp").loadFileAsString() == "one", "first download");
+        pack.getChildFile ("Two.csp").replaceWithText ("two, edited by the player");
+        presets.getChildFile ("Mine.csp").replaceWithText ("mine");
+        pack.moveFileTo (presets.getChildFile ("Shelf").getChildFile ("x").getParentDirectory().createDirectory() ? presets.getChildFile ("Shelf/Pack A") : pack);
+        const auto second = installPresetPack (zipOf ("2.zip", { { "manifest.txt", "version 2026-02-02\n" + sha ("one") + "\n" + sha ("two") + "\n" + sha ("ONE") + "\n" + sha ("TWO") + "\n" + sha ("three") + "\n" },
+                                                                { "Pack A/One.csp", "ONE" }, { "Pack A/Two.csp", "TWO" }, { "Pack A/Three.csp", "three" }, { "../Escape.csp", "no" }, { "Pack A/readme.txt", "no" } }), presets);
+        const auto moved = presets.getChildFile ("Shelf/Pack A");
+        expect (second.error.isEmpty() && second.version == "2026-02-02" && second.added == 1 && second.updated == 1 && second.kept == juce::StringArray { "Two" }, "second download: " + second.summary());
+        expect (moved.getChildFile ("One.csp").loadFileAsString() == "ONE" && moved.getChildFile ("Two.csp").loadFileAsString() == "two, edited by the player" && moved.getChildFile ("Three.csp").existsAsFile()
+                    && ! pack.exists(), "a moved pack is updated where it is, edited presets are kept");
+        expect (presets.getChildFile ("Mine.csp").loadFileAsString() == "mine" && ! tmp.getChildFile ("Escape.csp").exists() && ! moved.getChildFile ("readme.txt").exists(), "nothing else is touched");
+        expect (installPresetPack (tmp.getChildFile ("nothing.zip"), presets).error.isNotEmpty(), "a missing zip is an error");
+    }
+    // The real pack, as it will be released: into an empty folder, then again.
+    if (const auto real = juce::File (CS_SOURCE_DIR).getChildFile ("packs/release/ChurchSynth-Presets.zip"); real.existsAsFile())
+    {
+        const auto folder = tmp.getChildFile ("Real");
+        const auto a = installPresetPack (real, folder), b = installPresetPack (real, folder);
+        expect (a.error.isEmpty() && a.added >= 575 && b.same == a.added && b.kept.isEmpty() && b.added == 0, "the released pack: " + a.error + a.summary() + " / " + b.summary());
+        int bad = 0;
+        for (const auto& f : folder.findChildFiles (juce::File::findFiles, true, "*.csp"))
+            if (auto xml = juce::XmlDocument::parse (f); xml == nullptr || ! xml->hasTagName ("ChurchSynthPreset") || xml->getChildByName ("NOTES") == nullptr)
+                ++bad;
+        expect (bad == 0, juce::String (bad) + " presets in the released pack don't read");
+    }
+
+    // Swapping bundles, keeping the old one, going back, and a failure half way.
+    {
+        auto bundle = [&tmp] (const juce::String& where, const juce::String& name, const juce::String& text) {
+            const auto b = tmp.getChildFile (where).getChildFile (name);
+            b.getChildFile ("Contents/x86_64-win").createDirectory();
+            b.getChildFile ("Contents/x86_64-win").getChildFile (name).replaceWithText (text);
+            return b;
+        };
+        auto text = [] (const juce::File& b) { return b.getChildFile ("Contents/x86_64-win").getChildFile (b.getFileName()).loadFileAsString(); };
+        const auto prev = tmp.getChildFile ("data/Previous version");
+        const auto t1 = bundle ("plug", "Church Synth.component", "au old"), t2 = bundle ("plug", "Church Synth.vst3", "vst old");
+        expect (swapIn ({ { bundle ("new", "Church Synth.component", "au new"), t1 }, { bundle ("new", "Church Synth.vst3", "vst new"), t2 } }, prev, "0.1.0", error)
+                    && text (t1) == "au new" && text (t2) == "vst new", "swap: " + error);
+        expect (text (prev.getChildFile ("Church Synth.component")) == "au old" && prev.getChildFile ("version.txt").loadFileAsString() == "0.1.0", "the old version is kept");
+        // Second item can't be installed (its source doesn't exist): the first is put back.
+        const auto before = text (t1);
+        const auto ghost = tmp.getChildFile ("new/Ghost.vst3");
+        if (! juce::SystemStats::getOperatingSystemName().startsWith ("Win"))
+        {
+            expect (! swapIn ({ { bundle ("new2", "Church Synth.component", "au newer"), t1 }, { ghost, t2 } }, prev, "0.2.0", error) && text (t1) == before && text (t2) == "vst new", "a failed swap changes nothing");
+            expect (text (prev.getChildFile ("Church Synth.component")) == "au old", "a failed swap keeps the kept version");
+        }
+        // With nothing there yet.
+        const auto t3 = tmp.getChildFile ("empty/VST3/Church Synth.vst3");
+        expect (canWriteTo (t3) && swapIn ({ { bundle ("new3", "Church Synth.vst3", "first"), t3 } }, tmp.getChildFile ("data2/Previous version"), "0.1.0", error) && text (t3) == "first", "first install: " + error);
+    }
+    tmp.deleteRecursively();
+    if (failures == 0)
+        std::printf ("updater: files, pack and versions checked\n");
+    return failures;
+}
+
+// --update-live <address> <folder>: the real thing on this machine: asks GitHub, downloads,
+// checks, installs over the plug-ins in <folder> while one of them is loaded, then goes back
+// and downloads the preset pack. CI runs it on Mac and Windows.
+static int updateLive (const juce::String& address, const juce::File& folder)
+{
+    juce::DynamicLibrary loaded;
+    const auto vst3 = folder.getChildFile ("Church Synth.vst3");
+    const auto bin = vst3.getChildFile (juce::SystemStats::getOperatingSystemName().startsWith ("Win") ? "Contents/x86_64-win/Church Synth.vst3" : "Contents/MacOS/Church Synth");
+    std::printf ("loaded while updating: %d\n", loaded.open (bin.getFullPathName()) ? 1 : 0);
+    const auto oldHash = update::sha256Of (bin);
+    auto u = std::make_unique<update::Updater>();
+    u->api = address;
+    u->dataFolder = folder.getChildFile ("data");
+    u->presetFolder = folder.getChildFile ("Presets");
+    u->packRecord = folder.getChildFile ("Preset Pack.txt");
+    u->targetsForTest = { vst3, folder.getChildFile ("Church Synth.component") };
+    auto go = [&u] (update::Updater::Job j) {
+        u->start (j);
+        while (u->isBusy())
+            juce::Thread::sleep (50);
+        const auto s = u->status();
+        std::printf ("  latest %s | %s | %s | previous %s | waiting %s\n", s.latest.version.toRawUTF8(), s.pluginText.toRawUTF8(), s.presetText.toRawUTF8(), s.previous.toRawUTF8(), s.waiting.toRawUTF8());
+        std::fflush (stdout);
+        return s;
+    };
+    int failures = 0;
+    auto expect = [&failures] (bool ok, const char* what) {
+        if (! ok)
+        {
+            std::printf ("FAIL: update-live: %s\n", what);
+            ++failures;
+        }
+    };
+    auto s = go (update::Updater::Job::Check);
+    expect (s.checked && s.latest.plugin.isValid(), "check");
+    s = go (update::Updater::Job::Plugin);
+    expect (! s.pluginFailed && s.previous.isNotEmpty() && bin.existsAsFile(), "install");
+    const auto newHash = update::sha256Of (bin);
+    s = go (update::Updater::Job::GoBack);
+    expect (! s.pluginFailed && update::sha256Of (bin) == oldHash, "go back");
+    s = go (update::Updater::Job::GoBack);
+    expect (! s.pluginFailed && update::sha256Of (bin) == newHash, "and forward again");
+    if (juce::SystemStats::getOperatingSystemName().startsWith ("Win")) // the protected-folder route (Program Files)
+    {
+        u->asAdminForTest = true;
+        s = go (update::Updater::Job::GoBack);
+        expect (! s.pluginFailed && update::sha256Of (bin) == oldHash, "go back with administrator rights");
+        s = go (update::Updater::Job::Plugin);
+        expect (! s.pluginFailed && update::sha256Of (bin) == newHash, "update with administrator rights");
+        u->asAdminForTest = false;
+    }
+    if (s.latest.presets.isValid()) // (a release from before v0.11 has none)
+    {
+        s = go (update::Updater::Job::Presets);
+        expect (! s.presetFailed && s.packIsLatest && u->presetFolder.getNumberOfChildFiles (juce::File::findDirectories) >= 21, "preset pack");
+        s = go (update::Updater::Job::Presets);
+        expect (! s.presetFailed && s.presetText.startsWith ("575 already"), "preset pack again");
+    }
+    // Closing the window in the middle of a download must not hang.
+    u->start (update::Updater::Job::Plugin);
+    juce::Thread::sleep (400);
+    const auto t0 = juce::Time::getMillisecondCounter();
+    u.reset();
+    std::printf ("  closed during a download in %d ms\n", (int) (juce::Time::getMillisecondCounter() - t0));
+    std::printf (failures == 0 ? "Live update OK.\n" : "Live update FAILED.\n");
+    return failures == 0 ? 0 : 1;
+}
+
 static int memReport (int instances)
 {
     auto row = [] (const char* what) { std::printf ("%-46s RSS %7.1f MB   heap %7.1f MB\n", what, rssMB(), heapMB()); };
@@ -1538,6 +1738,14 @@ int main (int argc, char** argv)
         }
     }
 
+    if (argc > 3 && juce::String (argv[1]) == "--update-live")
+        return updateLive (argv[2], juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[3])));
+    if (argc == 1 || juce::String (argv[1]) == "--update-test")
+    {
+        failures += testUpdater();
+        if (argc > 1)
+            return failures == 0 ? 0 : 1;
+    }
     if (argc == 1 || juce::String (argv[1]) == "--gen-test")
     {
         failures += testGenerator();

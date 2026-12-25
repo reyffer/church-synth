@@ -21,7 +21,9 @@ A lean, reliable hybrid synth for live worship, built to run several instances i
 
 ## Getting a build
 
-Every successful build is published to the **Latest build** release:
+Once Church Synth v0.11 or later is installed, use its own menu: **Check for updates** and **Download preset pack**. It offers approved versions only (the numbered [releases](https://github.com/reyffer/church-synth/releases)).
+
+To install by hand: every successful build is published to the **Latest build** release (a test build):
 **https://github.com/reyffer/church-synth/releases/tag/latest**. Download the zip you need from there.
 
 (Each build run's page under **Actions** also shows the CPU benchmark measured on an Apple Silicon machine.)

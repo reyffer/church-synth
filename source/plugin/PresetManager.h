@@ -43,6 +43,7 @@ public:
     // --- Synth presets ---------------------------------------------------------
     const std::vector<PresetInfo>& all();   // factory first, then user (scanned when needed)
     void rescan();
+    static void presetFilesChanged(); // files added by us (preset pack): every instance re-reads the folder when next asked
     bool load (const PresetInfo& p);
     void loadInit();
     bool save (const juce::String& name, const juce::String& category, const juce::String& author,
@@ -119,6 +120,7 @@ private:
     ChurchSynthProcessor& proc;
     std::vector<PresetInfo> list;
     bool scanned = false;
+    int seenFiles = 0;
     std::set<juce::String> favourites;
     std::map<juce::String, std::set<juce::String>> favFolders; // folder -> preset keys
     std::map<juce::String, juce::StringArray> tagEdits; // preset key -> tags chosen by the user

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(ChurchSynth VERSION 0.10.0 LANGUAGES C CXX)
+project(ChurchSynth VERSION 0.11.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -89,7 +89,7 @@ if(CS_BUILD_PLUGIN)
         source/plugin/FactoryPresets.cpp
         source/plugin/FactoryNotes.cpp
         source/plugin/PluginEditor.cpp)
-    file(GLOB CS_UI_SOURCES CONFIGURE_DEPENDS source/plugin/ui/*.cpp source/plugin/generator/*.cpp)
+    file(GLOB CS_UI_SOURCES CONFIGURE_DEPENDS source/plugin/ui/*.cpp source/plugin/generator/*.cpp source/plugin/update/*.cpp)
     list(APPEND CS_PLUGIN_SOURCES ${CS_UI_SOURCES})
 
     # Embedded font (Inter, SIL Open Font License: resources/fonts/OFL.txt).
@@ -117,6 +117,7 @@ if(CS_BUILD_PLUGIN)
             cs_binary_data
             juce::juce_audio_utils
             juce::juce_audio_formats
+            juce::juce_cryptography
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
@@ -129,6 +130,7 @@ if(CS_BUILD_PLUGIN)
         target_include_directories(cs_state_test PRIVATE source .)
         target_compile_definitions(cs_state_test PRIVATE
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            "CS_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\""
             "JucePlugin_Name=\"Church Synth\""
             "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
         target_link_libraries(cs_state_test PRIVATE
@@ -136,6 +138,7 @@ if(CS_BUILD_PLUGIN)
             cs_binary_data
             juce::juce_audio_utils
             juce::juce_audio_formats
+            juce::juce_cryptography
             juce::juce_recommended_config_flags)
         add_test(NAME plugin_state_test COMMAND cs_state_test)
         add_test(NAME plugin_thread_stress COMMAND cs_state_test --stress-threads 8)

@@ -1,0 +1,54 @@
+name: approve release
+
+# Makes the current test build (the "latest" pre-release) an approved version: vX.Y.Z.
+# Only approved versions are offered by "Check for updates" inside the plug-in
+# (GitHub's releases/latest address never returns pre-releases).
+# Run it by hand: Actions > approve release > Run workflow, once the test build has been tried.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version you tested (must match the current build), e.g. 0.11.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Find the test build
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.version }}
+        run: |
+          [[ "$WANTED" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Write the version as 0.11.0"; exit 1; }
+          sha=$(gh release view latest --repo "$GITHUB_REPOSITORY" --json targetCommitish -q .targetCommitish)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.find.outputs.sha }} # the code, notes and preset pack the build was made from
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.version }}
+          SHA: ${{ steps.find.outputs.sha }}
+        run: |
+          built=$(sed -n 's/^project(ChurchSynth VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          [ "$built" = "$WANTED" ] || { echo "::error::The current build is $built, not $WANTED"; exit 1; }
+          python3 tools/release_notes.py "$WANTED" > notes.md
+          mkdir dist
+          gh release download latest --repo "$GITHUB_REPOSITORY" --dir dist --pattern "ChurchSynth-*.zip"
+          cp packs/release/ChurchSynth-Presets.zip dist/
+          test -f dist/ChurchSynth-Mac-Installer.zip && test -f dist/ChurchSynth-VST3-windows.zip
+          if gh release view "v$WANTED" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::v$WANTED is already published. Raise the version for a new one."; exit 1
+          fi
+          # Complete before anyone can see it: a draft first, then published in one step.
+          gh release create "v$WANTED" dist/*.zip --repo "$GITHUB_REPOSITORY" --target "$SHA" --draft \
+            --title "Church Synth v$WANTED" --notes-file notes.md
+          gh release edit "v$WANTED" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+          echo "Published v$WANTED" >> "$GITHUB_STEP_SUMMARY"

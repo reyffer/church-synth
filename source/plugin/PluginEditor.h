@@ -5,6 +5,7 @@
 // scaled to the window. RouteRow / RoutePanel: the "Mod routes" list.
 
 #include "PluginProcessor.h"
+#include "update/Updater.h"
 #include "ui/FxPage.h"
 #include "ui/Header.h"
 #include "ui/ModSection.h"
@@ -75,6 +76,7 @@ public:
     bool filterLiveForTest (int filter);                  // the filter curve follows its modulation
     void setEnvViewForTest (bool bars);                   // ADSR knobs / bars
     bool generateForTest (int what, bool variation, int type, int style, uint32_t seed); // gen::What; -1 closes the panel
+    void showUpdatesForTest (const update::Updater::Status* s); // nullptr closes the panel
     void setAppearanceForTest (float background, float text, float accent);
 
     void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails&) override;

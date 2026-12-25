@@ -80,6 +80,23 @@ jobs:
           ditto -c -k --keepParent "$INST" "dist/ChurchSynth-Mac-Installer.zip"
           rm -rf "$INST"
 
+      # The plug-in's own updater, for real: download the current test build from GitHub, install it
+      # over this build while it's loaded, go back and forward, then let Apple validate the result.
+      # (The very first run after a repo reset has no test build to fetch: hence the check.)
+      - name: Updater, end to end
+        run: |
+          API="https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/latest"
+          curl -sf "$API" > /dev/null || { echo "::warning::GitHub API not available here: updater not checked live"; exit 0; }
+          ART="build/ChurchSynth_artefacts/$BUILD_TYPE"
+          mkdir -p live && cp -R "$ART/AU/Church Synth.component" "$ART/VST3/Church Synth.vst3" live/
+          TEST=$(find build -name cs_state_test -type f -perm -u+x | head -1)
+          "$TEST" --update-live "$API" live
+          codesign --verify --deep "live/Church Synth.component" "live/Church Synth.vst3"
+          rm -rf ~/Library/Audio/Plug-Ins/Components/"Church Synth.component"
+          cp -R "live/Church Synth.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aumu Chsy Ryfr | tail -3
+
       - uses: actions/upload-artifact@v4
         with:
           name: ChurchSynth-mac-${{ matrix.arch }}
@@ -119,6 +136,17 @@ jobs:
           Compress-Archive -Path "$art/VST3/Church Synth.vst3" -DestinationPath dist/ChurchSynth-VST3-windows.zip
           Compress-Archive -Path "$art/Standalone/Church Synth.exe" -DestinationPath dist/ChurchSynth-Standalone-windows.zip
 
+      - name: Updater, end to end
+        shell: pwsh
+        run: |
+          $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/latest"
+          try { Invoke-RestMethod $api | Out-Null } catch { Write-Host "::warning::GitHub API not available here: updater not checked live"; exit 0 }
+          New-Item -ItemType Directory -Force live | Out-Null
+          Copy-Item -Recurse "build/ChurchSynth_artefacts/$env:BUILD_TYPE/VST3/Church Synth.vst3" live/
+          $test = Get-ChildItem build -Recurse -Filter cs_state_test.exe | Select-Object -First 1
+          & $test.FullName --update-live $api live
+          exit $LASTEXITCODE
+
       - uses: actions/upload-artifact@v4
         with:
           name: ChurchSynth-windows
@@ -133,6 +161,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: ChurchSynth-windows
@@ -159,7 +189,8 @@ jobs:
         run: |
           ls dist
           test -f dist/ChurchSynth-AU-mac.zip
+          cp packs/release/ChurchSynth-Presets.zip dist/
           gh release delete latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
           gh release create latest dist/*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "Latest build" \
-            --notes "Automatic build of commit ${GITHUB_SHA::7}. Install steps: see README."
+            --notes "Test build of commit ${GITHUB_SHA::7}, not offered by Check for updates. Install steps: see README."
