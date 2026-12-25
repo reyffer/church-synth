@@ -352,6 +352,16 @@ static int snapshotEditor (ChurchSynthProcessor& p, const juce::File& dir)
         s.presetText = "20 new presets, 35 updated, 516 already up to date. 4 presets you changed were left as you have them: Warm Tines, Sunday Pad, Night Bass, Choir One.";
         ed->showUpdatesForTest (&s);
         shot ("updates_done");
+        s = {};
+        s.checked = true;
+        s.latest.version = juce::String (JucePlugin_VersionString);
+        s.latest.notes = "- A fix";
+        s.sharedCopy = "0.9.0";
+        ed->showUpdatesForTest (&s);
+        shot ("updates_two_copies");
+        s.latest.version = "99.0.0";
+        ed->showUpdatesForTest (&s);
+        shot ("updates_two_copies_newer");
         ed->showUpdatesForTest (nullptr);
     }
     ed->showView (3); shot ("browser");
@@ -1136,7 +1146,7 @@ static int testUpdater()
 // --update-live <address> <folder>: the real thing on this machine: asks GitHub, downloads,
 // checks, installs over the plug-ins in <folder> while one of them is loaded, then goes back
 // and downloads the preset pack. CI runs it on Mac and Windows.
-static int updateLive (const juce::String& address, const juce::File& folder)
+static int updateLive (const juce::String& address, const juce::File& folder, const juce::File& shared)
 {
     juce::DynamicLibrary loaded;
     const auto vst3 = folder.getChildFile ("Church Synth.vst3");
@@ -1149,6 +1159,8 @@ static int updateLive (const juce::String& address, const juce::File& folder)
     u->presetFolder = folder.getChildFile ("Presets");
     u->packRecord = folder.getChildFile ("Preset Pack.txt");
     u->targetsForTest = { vst3, folder.getChildFile ("Church Synth.component") };
+    u->sharedPlugIns = shared; // Mac: an old copy in the (stand-in for the) shared plug-in folder
+    u->adminForTest = "/usr/bin/sudo";
     auto go = [&u] (update::Updater::Job j) {
         u->start (j);
         while (u->isBusy())
@@ -1166,11 +1178,35 @@ static int updateLive (const juce::String& address, const juce::File& folder)
             ++failures;
         }
     };
+    const bool two = shared != juce::File();
+    if (two)
+    {
+        expect (u->status().sharedCopy == "0.9.0", "second copy found");
+        // The button in the panel: the shared Audio Unit (0.9.0) is old, the VST3 is no newer.
+        const auto copy = folder.getChildFile ("shared copy"), copy2 = folder.getChildFile ("shared copy 2");
+        shared.copyDirectoryTo (copy);
+        shared.copyDirectoryTo (copy2);
+        const auto r = go (update::Updater::Job::RemoveCopy);
+        expect (! r.pluginFailed && r.sharedCopy.isEmpty() && update::sha256Of (bin) == oldHash, "second copy removed, ours untouched");
+        // Only a shared copy, none of ours: it moves over instead of disappearing.
+        u->sharedPlugIns = copy;
+        const auto unit = folder.getChildFile ("Church Synth.component"), aside = folder.getChildFile ("aside");
+        unit.moveFileTo (aside);
+        const auto m = go (update::Updater::Job::RemoveCopy);
+        expect (! m.pluginFailed && m.sharedCopy.isEmpty() && unit.getChildFile ("Contents/Info.plist").loadFileAsString().contains ("0.9.0"), "only copy moved to our folder");
+        unit.deleteRecursively();
+        aside.moveFileTo (unit);
+        // And an update clears it by itself.
+        u->sharedPlugIns = copy2;
+        expect (u->status().sharedCopy == "0.9.0", "second copy found again");
+    }
     auto s = go (update::Updater::Job::Check);
     expect (s.checked && s.latest.plugin.isValid(), "check");
     s = go (update::Updater::Job::Plugin);
     expect (! s.pluginFailed && s.previous.isNotEmpty() && bin.existsAsFile(), "install");
     const auto newHash = update::sha256Of (bin);
+    if (two)
+        expect (s.sharedCopy.isEmpty(), "update left no second copy");
     s = go (update::Updater::Job::GoBack);
     expect (! s.pluginFailed && update::sha256Of (bin) == oldHash, "go back");
     s = go (update::Updater::Job::GoBack);
@@ -1739,7 +1775,8 @@ int main (int argc, char** argv)
     }
 
     if (argc > 3 && juce::String (argv[1]) == "--update-live")
-        return updateLive (argv[2], juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[3])));
+        return updateLive (argv[2], juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[3])),
+                           argc > 4 ? juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[4])) : juce::File());
     if (argc == 1 || juce::String (argv[1]) == "--update-test")
     {
         failures += testUpdater();

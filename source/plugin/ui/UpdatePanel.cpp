@@ -23,7 +23,7 @@ UpdatePanel::UpdatePanel()
     mainButton.litColour = col::gold;
     mainButton.onClick = [this] {
         const bool newer = now.checked && update::compareVersions (now.latest.version, now.waiting.isNotEmpty() ? now.waiting : update::Updater::runningVersion()) > 0;
-        start (newer ? Job::Plugin : Job::Check);
+        start (newer ? Job::Plugin : now.sharedCopy.isNotEmpty() ? Job::RemoveCopy : Job::Check);
     };
     backButton.onClick = [this] { start (Job::GoBack); };
     backButton.setTooltip ("Puts back the version that was installed before the last update. Your presets and settings aren't touched");
@@ -67,8 +67,9 @@ void UpdatePanel::show (const update::Updater::Status& s)
     const bool busy = s.job != Job::None;
     const auto have = s.waiting.isNotEmpty() ? s.waiting : update::Updater::runningVersion();
     const bool newer = s.checked && update::compareVersions (s.latest.version, have) > 0;
-    mainButton.text = newer ? "Update to v" + s.latest.version : juce::String ("Check for updates");
-    mainButton.lit = newer && ! busy;
+    const bool twoCopies = s.sharedCopy.isNotEmpty(); // an update removes the old one as well
+    mainButton.text = newer ? "Update to v" + s.latest.version : juce::String (twoCopies ? "Remove old copy" : "Check for updates");
+    mainButton.lit = (newer || twoCopies) && ! busy;
     mainButton.setEnabled (! busy);
     backButton.text = "Go back to v" + s.previous;
     backButton.setVisible (s.previous.isNotEmpty());
@@ -148,6 +149,13 @@ void UpdatePanel::paint (juce::Graphics& g)
         t = "Checking...";
     else if (now.job == Job::Plugin || now.job == Job::GoBack)
         t = now.job == Job::Plugin && now.progress < 1.0f ? "Downloading v" + now.latest.version + "..." : juce::String ("Installing...");
+    else if (now.job == Job::RemoveCopy)
+        t = "Removing the old copy. macOS asks for your Mac password...";
+    else if (t.isEmpty() && now.sharedCopy.isNotEmpty())
+        t = "There's a second copy of Church Synth (v" + now.sharedCopy + ") in this Mac's shared plug-in folder, and your music app may open that one. "
+            + (now.checked && update::compareVersions (now.latest.version, update::Updater::runningVersion()) > 0
+                   ? "The update to v" + now.latest.version + " removes it: macOS asks for your Mac password."
+                   : juce::String ("Remove it, then quit and reopen the app: macOS asks for your Mac password."));
     else if (t.isEmpty() && now.checked)
         t = update::compareVersions (now.latest.version, update::Updater::runningVersion()) > 0
                 ? "Version " + now.latest.version + " is available. You can keep playing while it installs: it takes over the next time you open the app."

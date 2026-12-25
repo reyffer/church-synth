@@ -56,7 +56,18 @@ bool runTool (const juce::StringArray& args, juce::String& output, int timeoutMs
     p.waitForProcessToFinish (timeoutMs);
     return p.getExitCode() == 0;
 }
+
+juce::String shellQuoted (const juce::String& s) { return "'" + s.replace ("'", "'\\''") + "'"; }
 #endif
+
+// Reads the version from a Mac bundle.
+juce::String bundleVersion (const juce::File& bundle)
+{
+    return bundle.getChildFile ("Contents/Info.plist").loadFileAsString()
+        .fromFirstOccurrenceOf ("<key>CFBundleShortVersionString</key>", false, false)
+        .fromFirstOccurrenceOf ("<string>", false, false)
+        .upToFirstOccurrenceOf ("</string>", false, false).trim();
+}
 } // namespace
 
 // ===========================================================================
@@ -438,6 +449,7 @@ Updater::Updater() : juce::Thread ("Church Synth update")
     const auto app = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
 #if JUCE_MAC
     dataFolder = app.getChildFile ("Application Support/Church Synth");
+    sharedPlugIns = juce::File ("/Library/Audio/Plug-Ins");
 #else
     dataFolder = app.getChildFile ("Church Synth");
 #endif
@@ -469,6 +481,9 @@ Updater::Status Updater::status() const
         s.job = Job::None;
     s.previous = previousFolder().getChildFile ("version.txt").loadFileAsString().trim();
     const auto record = juce::StringArray::fromLines (packRecord.loadFileAsString()); // version, hash of the zip
+    for (const auto& f : sharedCopies())
+        if (const auto v = bundleVersion (f); s.sharedCopy.isEmpty() || compareVersions (v, s.sharedCopy) < 0)
+            s.sharedCopy = v.isNotEmpty() ? v : juce::String ("0");
     s.packVersion = record[0].trim();
     s.packIsLatest = s.checked && s.latest.presets.isValid() && record[1].trim() == s.latest.presets.sha256;
     return s;
@@ -516,6 +531,7 @@ void Updater::run()
         case Job::Plugin: doPlugin(); break;
         case Job::Presets: doPresets(); break;
         case Job::GoBack: doGoBack(); break;
+        case Job::RemoveCopy: doRemoveCopy(); break;
         case Job::None: break;
     }
 }
@@ -638,8 +654,76 @@ void Updater::doPresets()
     });
 }
 
-// What goes where. Mac: Audio Unit and VST3, in the user's plug-in folders (as the installer
-// does) or wherever the running one was loaded from. Windows: the VST3 that is running.
+std::vector<juce::File> Updater::sharedCopies() const
+{
+    std::vector<juce::File> out;
+    if (sharedPlugIns != juce::File())
+        for (const char* path : { "Components/Church Synth.component", "VST3/Church Synth.vst3" })
+            if (const auto f = sharedPlugIns.getChildFile (path); f.exists())
+                out.push_back (f);
+    return out;
+}
+
+juce::File Updater::targetFor (const juce::String& ext) const
+{
+    for (const auto& t : targetsForTest)
+        if (t.hasFileExtension (ext))
+            return t;
+    return juce::File::getSpecialLocation (juce::File::userHomeDirectory)
+        .getChildFile ("Library/Audio/Plug-Ins").getChildFile (ext == ".component" ? "Components" : "VST3").getChildFile ("Church Synth" + ext);
+}
+
+// Moves the copies in the shared folder to our own data folder. That folder belongs to the system,
+// so macOS asks for the password; saying no leaves everything as it is.
+bool Updater::clearShared (juce::String& error)
+{
+#if JUCE_MAC
+    const auto copies = sharedCopies();
+    if (copies.empty())
+        return true;
+    const auto keep = dataFolder.getChildFile ("Old shared copy");
+    keep.deleteRecursively();
+    if (! keep.createDirectory())
+    {
+        error = "Couldn't create " + keep.getFullPathName();
+        return false;
+    }
+    juce::StringArray cmd;
+    for (const auto& f : copies)
+        cmd.add ("/bin/mv " + shellQuoted (f.getFullPathName()) + " " + shellQuoted (keep.getFullPathName() + "/"));
+    cmd.add ("/usr/sbin/chown -R " + shellQuoted (juce::SystemStats::getLogonName()) + " " + shellQuoted (keep.getFullPathName()));
+    const auto line = cmd.joinIntoString (" && ");
+    juce::StringArray args;
+    if (adminForTest.isNotEmpty())
+        args = { adminForTest, "/bin/sh", "-c", line };
+    else
+        args = { "/usr/bin/osascript", "-e",
+                 "do shell script \"" + line.replace ("\\", "\\\\").replace ("\"", "\\\"")
+                     + "\" with prompt \"Church Synth wants to remove an old copy of itself from this Mac's shared plug-in folder.\" with administrator privileges" };
+    juce::ChildProcess p;
+    if (p.start (args))
+        while (p.isRunning()) // the password question may stay open for a while
+        {
+            if (threadShouldExit())
+            {
+                p.kill();
+                break;
+            }
+            wait (50);
+        }
+    if (! sharedCopies().empty())
+    {
+        error = "The old copy (v" + status().sharedCopy + ") is still in the shared plug-in folder.";
+        return false;
+    }
+#else
+    juce::ignoreUnused (error);
+#endif
+    return true;
+}
+
+// What goes where. Mac: Audio Unit and VST3, always in the user's plug-in folders, as the
+// installer does. Windows: the VST3 that is running.
 std::vector<Swap> Updater::plan (const juce::File& folder) const
 {
     std::vector<Swap> out;
@@ -649,8 +733,8 @@ std::vector<Swap> Updater::plan (const juce::File& folder) const
                 return d;
         return juce::File();
     };
-    const auto running = runningPlugin();
 #if JUCE_WINDOWS
+    const auto running = runningPlugin();
     auto fresh = findIn (".vst3");
     auto target = ! targetsForTest.empty() ? targetsForTest[0] : running;
     if (target == juce::File())
@@ -662,18 +746,9 @@ std::vector<Swap> Updater::plan (const juce::File& folder) const
         out.push_back ({ fresh, target });
     }
 #else
-    const auto plugIns = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Audio/Plug-Ins");
-    for (const auto& [ext, dir] : { std::pair<const char*, const char*> { ".component", "Components" }, { ".vst3", "VST3" } })
+    for (const char* ext : { ".component", ".vst3" })
         if (const auto fresh = findIn (ext); fresh.exists())
-        {
-            auto target = plugIns.getChildFile (dir).getChildFile (fresh.getFileName());
-            if (running.hasFileExtension (ext))
-                target = running;
-            for (const auto& t : targetsForTest)
-                if (t.hasFileExtension (ext))
-                    target = t;
-            out.push_back ({ fresh, target });
-        }
+            out.push_back ({ fresh, targetFor (ext) });
 #endif
     return out;
 }
@@ -700,6 +775,11 @@ bool Updater::install (const juce::File& folder, const juce::String& version, ju
             error = "The new version didn't pass macOS' signature check, so nothing was changed.";
             return false;
         }
+        // Only a shared copy so far: start from it, so that "Go back" has something to return to.
+        if (! s.target.exists() && s.target.getParentDirectory().createDirectory())
+            for (const auto& f : sharedCopies())
+                if (f.getFileName() == s.target.getFileName())
+                    runTool ({ "/usr/bin/ditto", f.getFullPathName(), s.target.getFullPathName() }, output);
     }
 #endif
     for (const auto& s : swaps)
@@ -719,6 +799,7 @@ bool Updater::install (const juce::File& folder, const juce::String& version, ju
 #if JUCE_MAC
     if (ok)
     {
+        clearShared (error); // not a failure of the update: the panel says what's left to do
         juce::String output;
         runTool ({ "/usr/bin/killall", "-9", "AudioComponentRegistrar" }, output); // macOS re-reads the Audio Unit list
     }
@@ -769,6 +850,8 @@ void Updater::doPlugin()
     set ([&] (Status& s) {
         s.pluginFailed = ! ok;
         s.pluginText = ok ? "Version " + latest.version + " is installed. Quit and reopen your music app to use it." : error;
+        if (ok && ! sharedCopies().empty())
+            s.pluginText.clear(); // the panel explains the second copy instead
     });
 }
 
@@ -796,6 +879,41 @@ void Updater::doGoBack()
     set ([&] (Status& s) {
         s.pluginFailed = ! ok;
         s.pluginText = ok ? "Back to version " + version + ". Quit and reopen your music app to use it." : error;
+        if (ok && ! sharedCopies().empty())
+            s.pluginText.clear();
+    });
+}
+
+void Updater::doRemoveCopy()
+{
+    juce::String error;
+    bool ok = true;
+#if JUCE_MAC
+    // The shared copy is the newer one (or the only one)? Then it moves to the user's folder.
+    const auto folder = dataFolder.getChildFile ("Update").getChildFile ("Files");
+    folder.getParentDirectory().deleteRecursively();
+    juce::String output;
+    std::vector<Swap> swaps;
+    for (const auto& f : sharedCopies())
+    {
+        const auto target = targetFor (f.getFileExtension());
+        if (target.exists() && compareVersions (bundleVersion (f), bundleVersion (target)) <= 0)
+            continue;
+        const auto fresh = folder.getChildFile (f.getFileName());
+        ok = ok && folder.createDirectory() && runTool ({ "/usr/bin/ditto", f.getFullPathName(), fresh.getFullPathName() }, output);
+        runTool ({ "/usr/bin/xattr", "-dr", "com.apple.quarantine", fresh.getFullPathName() }, output);
+        swaps.push_back ({ fresh, target });
+    }
+    if (! ok)
+        error = "Couldn't read the copy in the shared plug-in folder.";
+    else // ("Go back" keeps its own version: what we replace here goes to a folder that is deleted below)
+        ok = (swaps.empty() || swapIn (swaps, folder.getSiblingFile ("Replaced"), {}, error)) && clearShared (error);
+    folder.getParentDirectory().deleteRecursively();
+    runTool ({ "/usr/bin/killall", "-9", "AudioComponentRegistrar" }, output);
+#endif
+    set ([&] (Status& s) {
+        s.pluginFailed = ! ok;
+        s.pluginText = ok ? juce::String ("The old copy is gone. Quit and reopen your music app.") : error + " Nothing else was changed. You can try again: macOS asks for the password you use to log in to this Mac.";
     });
 }
 } // namespace update

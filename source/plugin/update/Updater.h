@@ -9,6 +9,8 @@
 //   - The running plug-in is never touched in memory: its files are moved aside and the new
 //     ones take their place, so the host picks the update up when it is next opened.
 //   - The version that was installed before is kept for "Go back".
+//   - Mac: only one copy may exist. Hosts look in the user's plug-in folder and in the shared one
+//     (/Library), and may open an old copy in the shared one instead: it's moved away (v0.11.2).
 //   - Preset pack: presets the player has edited are kept (see installPresetPack).
 //
 // One Updater per process (SharedResourcePointer), whichever instance's window asks.
@@ -68,7 +70,7 @@ public:
     Updater();
     ~Updater() override;
 
-    enum class Job { None, Check, Plugin, Presets, GoBack };
+    enum class Job { None, Check, Plugin, Presets, GoBack, RemoveCopy };
     struct Status
     {
         Job job = Job::None;      // running now
@@ -79,6 +81,7 @@ public:
         bool pluginFailed = false, presetFailed = false;
         juce::String waiting;     // version installed but not loaded yet (reopen the host)
         juce::String previous;    // version "Go back" returns to, or empty
+        juce::String sharedCopy;  // Mac: version of a second copy in the shared plug-in folder, or empty
         juce::String packVersion; // installed preset pack, or empty
         bool packIsLatest = false;
     };
@@ -91,6 +94,8 @@ public:
     juce::String api = "https://api.github.com/repos/reyffer/church-synth/releases/latest";
     juce::File dataFolder, presetFolder, packRecord;
     std::vector<juce::File> targetsForTest;
+    juce::File sharedPlugIns; // Mac: /Library/Audio/Plug-Ins
+    juce::String adminForTest; // Mac: runs the administrator step with this (sudo) instead of asking
     bool asAdminForTest = false; // Windows: take the protected-folder route even if it isn't needed
 
 private:
@@ -101,6 +106,10 @@ private:
     void doPlugin();
     void doPresets();
     void doGoBack();
+    void doRemoveCopy();
+    std::vector<juce::File> sharedCopies() const;
+    juce::File targetFor (const juce::String& extension) const; // Mac
+    bool clearShared (juce::String& error);                     // Mac: asks for the password if there is something to move
     bool install (const juce::File& folder, const juce::String& version, juce::String& error);
     std::vector<Swap> plan (const juce::File& folder) const;
     juce::File previousFolder() const { return dataFolder.getChildFile ("Previous version"); }

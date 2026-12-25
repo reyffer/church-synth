@@ -13,4 +13,6 @@ downloaded with a web browser, because the script isn't signed by Apple):
     Terminal window, press Return, then double-click the script again.
 
 It replaces any earlier Church Synth, keeps your presets, favourites and settings
-(Documents/Church Synth), and needs no administrator password.
+(Documents/Church Synth). It asks for your Mac password only if it finds an old copy in
+the Mac's shared plug-in folder (/Library/Audio/Plug-Ins), which has to go: with two
+copies, MainStage may open the old one.

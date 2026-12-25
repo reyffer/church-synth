@@ -78,6 +78,18 @@ jobs:
           cp installer/Install_Church_Synth.command installer/README.txt "$INST/"
           chmod +x "$INST/Install_Church_Synth.command"
           ditto -c -k --keepParent "$INST" "dist/ChurchSynth-Mac-Installer.zip"
+          # The installer, for real, on a Mac that has an old copy in the shared plug-in folder.
+          SH=/Library/Audio/Plug-Ins; US="$HOME/Library/Audio/Plug-Ins"
+          sudo mkdir -p "$SH/Components" "$SH/VST3"
+          sudo cp -R "$INST/Church Synth.component" "$SH/Components/"
+          sudo cp -R "$INST/Church Synth.vst3" "$SH/VST3/"
+          sudo /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.9.0" "$SH/Components/Church Synth.component/Contents/Info.plist"
+          "$INST/Install_Church_Synth.command" | tee install.log
+          grep -q "is installed and passed validation" install.log
+          ! grep -q "ONE THING LEFT" install.log
+          test ! -e "$SH/Components/Church Synth.component" -a ! -e "$SH/VST3/Church Synth.vst3"
+          test -d "$US/Components/Church Synth.component" -a -d "$US/VST3/Church Synth.vst3"
+          test "$(auval -a 2>/dev/null | grep -c 'Chsy Ryfr')" = 1
           rm -rf "$INST"
 
       # The plug-in's own updater, for real: download the current test build from GitHub, install it
@@ -99,7 +111,11 @@ jobs:
           ART="build/ChurchSynth_artefacts/$BUILD_TYPE"
           mkdir -p live && cp -R "$ART/AU/Church Synth.component" "$ART/VST3/Church Synth.vst3" live/
           TEST=$(find build -name cs_state_test -type f -perm -u+x | head -1)
-          "$TEST" --update-live "$API" live
+          sudo mkdir -p shared/Components shared/VST3 # stands in for /Library/Audio/Plug-Ins
+          sudo cp -R "$ART/AU/Church Synth.component" shared/Components/ && sudo cp -R "$ART/VST3/Church Synth.vst3" shared/VST3/
+          sudo /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.9.0" "shared/Components/Church Synth.component/Contents/Info.plist"
+          "$TEST" --update-live "$API" live shared
+          test ! -e "shared/Components/Church Synth.component" -a ! -e "shared/VST3/Church Synth.vst3"
           codesign --verify --deep "live/Church Synth.component" "live/Church Synth.vst3"
           rm -rf ~/Library/Audio/Plug-Ins/Components/"Church Synth.component"
           cp -R "live/Church Synth.component" ~/Library/Audio/Plug-Ins/Components/
