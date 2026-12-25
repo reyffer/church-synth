@@ -84,9 +84,18 @@ jobs:
       # over this build while it's loaded, go back and forward, then let Apple validate the result.
       # (The very first run after a repo reset has no test build to fetch: hence the check.)
       - name: Updater, end to end
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           API="https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/latest"
-          curl -sf "$API" > /dev/null || { echo "::warning::GitHub API not available here: updater not checked live"; exit 0; }
+          if ! curl -sf "$API" > /dev/null; then
+            # GitHub limits anonymous requests per address and these machines share theirs: fetch the
+            # release description signed in and hand it over locally. The downloads stay real.
+            mkdir -p api && curl -sf -H "Authorization: Bearer $GH_TOKEN" "$API" > api/latest.json || { echo "::warning::no test build yet"; exit 0; }
+            (cd api && python3 -m http.server 8765 --bind 127.0.0.1 > /dev/null 2>&1 &)
+            sleep 2
+            API="http://127.0.0.1:8765/latest.json"
+          fi
           ART="build/ChurchSynth_artefacts/$BUILD_TYPE"
           mkdir -p live && cp -R "$ART/AU/Church Synth.component" "$ART/VST3/Church Synth.vst3" live/
           TEST=$(find build -name cs_state_test -type f -perm -u+x | head -1)
