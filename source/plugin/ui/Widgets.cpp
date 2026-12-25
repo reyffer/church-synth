@@ -186,7 +186,7 @@ juce::String formatValue (const cs::ParamDef& d, float v)
         return juce::String ((int) std::lround (v)) + (d.unit.isNotEmpty() ? " " + d.unit : juce::String());
     if (d.unit == "Hz")
         return v >= 1000.0f ? juce::String (v / 1000.0f, v >= 10000.0f ? 1 : 2) + " kHz"
-                            : juce::String (v, v < 10.0f ? 2 : (v < 100.0f ? 1 : 0)) + " Hz";
+                            : (v >= 100.0f ? juce::String (juce::roundToInt (v)) : juce::String (v, v < 10.0f ? 2 : 1)) + " Hz"; // (String (v, 0) prints every digit)
     if (d.unit == "s")
         return v < 1.0f ? juce::String (juce::roundToInt (v * 1000.0f)) + " ms" : juce::String (v, 2) + " s";
     if (d.unit == "st")

@@ -74,6 +74,7 @@ public:
     float liveKnobForTest (const juce::String& paramId);  // the knob's live (modulated) position, -1 = not moving
     bool filterLiveForTest (int filter);                  // the filter curve follows its modulation
     void setEnvViewForTest (bool bars);                   // ADSR knobs / bars
+    bool generateForTest (int what, bool variation, int type, int style, uint32_t seed); // gen::What; -1 closes the panel
     void setAppearanceForTest (float background, float text, float accent);
 
     void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails&) override;

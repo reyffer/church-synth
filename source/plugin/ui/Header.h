@@ -20,13 +20,13 @@ public:
     }
 
     std::function<void (Page)> onPage;
-    std::function<void()> onBrowser, onPrev, onNext, onMenu, onSave;
+    std::function<void()> onBrowser, onPrev, onNext, onMenu, onSave, onGenerate;
     Page page = Page::Synth;
-    bool browserOpen = false;
+    bool browserOpen = false, generatorOpen = false;
 
 private:
     UiContext& ctx;
-    FlatButton menu, browser, fav, prev, next, save;
+    FlatButton menu, browser, fav, prev, next, save, generate;
     FlatButton synthBtn { "SYNTH" }, fxBtn { "FX" }, seqBtn { "SEQ" }, monoBtn { "MONO" };
     Toggle seqPower, fxPower;
     Knob master, width;

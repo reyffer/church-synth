@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(ChurchSynth VERSION 0.9.1 LANGUAGES C CXX)
+project(ChurchSynth VERSION 0.10.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -89,7 +89,7 @@ if(CS_BUILD_PLUGIN)
         source/plugin/FactoryPresets.cpp
         source/plugin/FactoryNotes.cpp
         source/plugin/PluginEditor.cpp)
-    file(GLOB CS_UI_SOURCES CONFIGURE_DEPENDS source/plugin/ui/*.cpp)
+    file(GLOB CS_UI_SOURCES CONFIGURE_DEPENDS source/plugin/ui/*.cpp source/plugin/generator/*.cpp)
     list(APPEND CS_PLUGIN_SOURCES ${CS_UI_SOURCES})
 
     # Embedded font (Inter, SIL Open Font License: resources/fonts/OFL.txt).

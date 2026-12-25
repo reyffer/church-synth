@@ -54,6 +54,25 @@ void iconArrow (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, boo
     g.fillPath (p);
 }
 
+// Two sparkles: the generator.
+void iconGenerate (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c)
+{
+    auto star = [] (float cx, float cy, float s) {
+        juce::Path p;
+        const float k = s * 0.16f;
+        p.startNewSubPath (cx, cy - s);
+        p.quadraticTo (cx + k, cy - k, cx + s, cy);
+        p.quadraticTo (cx + k, cy + k, cx, cy + s);
+        p.quadraticTo (cx - k, cy + k, cx - s, cy);
+        p.quadraticTo (cx - k, cy - k, cx, cy - s);
+        p.closeSubPath();
+        return p;
+    };
+    g.setColour (c);
+    g.fillPath (star (r.getX() + r.getWidth() * 0.42f, r.getY() + r.getHeight() * 0.56f, r.getHeight() * 0.44f));
+    g.fillPath (star (r.getRight() - r.getWidth() * 0.12f, r.getY() + r.getHeight() * 0.16f, r.getHeight() * 0.22f));
+}
+
 void iconSave (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c)
 {
     g.setColour (c);
@@ -92,6 +111,12 @@ TopBar::TopBar (UiContext& uc) : ctx (uc), seqPower (uc, "seq_on", Toggle::Power
     save.icon = iconSave;
     save.setTooltip ("Save preset");
     save.onClick = [this] { if (onSave) onSave(); };
+    generate.text = "GENERATE";
+    generate.fontSize = 11.5f;
+    generate.icon = iconGenerate;
+    generate.litColour = col::gold;
+    generate.setTooltip ("Generator: makes a new sound (or new effects, or a variation) in a type and style you choose");
+    generate.onClick = [this] { if (onGenerate) onGenerate(); };
     for (auto* b : { &synthBtn, &fxBtn, &seqBtn })
     {
         b->outline = false;
@@ -118,7 +143,7 @@ TopBar::TopBar (UiContext& uc) : ctx (uc), seqPower (uc, "seq_on", Toggle::Power
     fxPower.setTooltip ("FX section on/off");
     master.setTooltip ("Master volume");
     master.setLabel ({});
-    for (auto* comp : std::initializer_list<juce::Component*> { &menu, &browser, &fav, &prev, &next, &save, &synthBtn, &fxBtn, &seqBtn, &seqPower, &fxPower, &master })
+    for (auto* comp : std::initializer_list<juce::Component*> { &menu, &browser, &fav, &prev, &next, &save, &generate, &synthBtn, &fxBtn, &seqBtn, &seqPower, &fxPower, &master })
         addAndMakeVisible (comp);
     refresh();
 }
@@ -135,7 +160,8 @@ void TopBar::refresh()
     fxBtn.lit = page == Page::Fx;
     seqBtn.lit = page == Page::Seq;
     browser.lit = browserOpen;
-    for (auto* b : std::initializer_list<FlatButton*> { &synthBtn, &fxBtn, &seqBtn, &browser, &fav })
+    generate.lit = generatorOpen;
+    for (auto* b : std::initializer_list<FlatButton*> { &synthBtn, &fxBtn, &seqBtn, &browser, &fav, &generate })
         b->repaint();
     repaint();
 }
@@ -145,6 +171,7 @@ void TopBar::resized()
     auto r = getLocalBounds();
     menu.setBounds (r.removeFromLeft (44).reduced (12, 13));
     auto centre = juce::Rectangle<int> (440, 7, 400, 30);
+    generate.setBounds (juce::Rectangle<int> (centre.getX() - 116, 7, 104, 30).reduced (0, 2));
     browser.setBounds (centre.removeFromLeft (34).reduced (3, 3));
     fav.setBounds (centre.removeFromLeft (28).reduced (6, 7));
     auto arrows = centre.removeFromRight (44);

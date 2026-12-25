@@ -5,6 +5,7 @@
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/PresetManager.h"
+#include "plugin/generator/Generator.h"
 #include "dsp/fx/Effects.h"
 #include "dsp/Content.h"
 #include "packs/Packs.h"
@@ -19,6 +20,8 @@
 #include <thread>
 
 #include <cmath>
+#include <map>
+#include <set>
 #include <cstdio>
 
 // Optional: state_test --snapshot <dir> [preset name] writes PNGs of the editor pages (layout check).
@@ -304,6 +307,26 @@ static int snapshotEditor (ChurchSynthProcessor& p, const juce::File& dir)
         shot ("live_release");
         ed->selectModSource (-1);
         run (5, {}, false);
+    }
+    // The generator (v0.10): panel, a full patch, new effects only, a variation, undo.
+    {
+        const auto before = p.presetName();
+        expect (ed->generateForTest (0, false, gen::TypePad, gen::StyleWorship, 21), "generator: a patch");
+        ed->showView (0, 1, 0);
+        shot ("generator");
+        expect (p.presetName() != before && p.presetModified(), "generator: new name, not saved yet");
+        const float cut = p.apvts.getRawParameterValue ("f1_cutoff")->load();
+        const auto name = p.presetName();
+        expect (ed->generateForTest (2, false, gen::TypePad, gen::StyleAmbient, 5), "generator: new effects");
+        expect (p.apvts.getRawParameterValue ("f1_cutoff")->load() == cut && p.presetName() == name, "generator: new effects keep the synth and the name");
+        ed->showView (1, 1);
+        shot ("generator_fx");
+        ed->generateForTest (0, false, gen::TypeKeys, gen::StyleNeoSoul, 7);
+        ed->showView (0, 1, 0);
+        shot ("generator_keys");
+        p.undo();
+        expect (p.presetName() == name, "generator: undo brings the last sound back");
+        ed->generateForTest (-1, false, -1, -1, 0);
     }
     ed->showView (3); shot ("browser");
     ed->showBrowserView (0, {}, true); shot ("browser_all_tags");
@@ -623,6 +646,359 @@ static int cpuReport (const juce::String& only)
             for (const auto& fp : pack.presets())
                 one (pack.folder, fp);
     return 0;
+}
+
+// --gen-macros [seeds]: every recipe with each macro at 0 / middle / 1: level (dB, against the
+// middle) and brightness (mean-square frequency, Hz).
+static int genMacros (int seeds)
+{
+    auto pPtr = std::make_unique<ChurchSynthProcessor>();
+    auto& p = *pPtr;
+    std::map<int, int> seen;
+    const auto& list = gen::recipes();
+    for (uint32_t seed = 1; seed < 20000 && (int) seen.size() * seeds < (int) list.size() * seeds + 1; ++seed)
+    {
+        gen::Request rq;
+        rq.seed = seed;
+        const auto patch = gen::make (rq, {});
+        if (seen[patch.recipe] >= seeds)
+        {
+            bool done = seen.size() == list.size();
+            for (const auto& [k, n] : seen)
+                done = done && n >= seeds;
+            if (done)
+                break;
+            continue;
+        }
+        ++seen[patch.recipe];
+        const bool mono = gen::treeValue (patch.tree, "voicing") < 2.0f;
+        const std::vector<int> notes = patch.type == gen::TypeBass ? std::vector<int> { 36 } : mono ? std::vector<int> { 60 } : std::vector<int> { 48, 60, 64, 67 };
+        auto play = [&] (int macro, float v) {
+            auto t = patch.tree.createCopy();
+            gen::setTreeValue (t, "master_vol", 0.2f);
+            if (macro >= 0)
+                gen::setTreeValue (t, "macro" + juce::String (macro + 1), v);
+            p.restoreStateTree (t, ChurchSynthProcessor::LoadKind::Preset);
+            p.prepareToPlay (48000.0, 512);
+            juce::AudioBuffer<float> buf (2, 512);
+            double e = 0.0, de = 0.0;
+            float last = 0.0f;
+            for (int b = 0; b < 220; ++b)
+            {
+                juce::MidiBuffer midi;
+                if (b == 0)
+                    for (int n : notes)
+                        midi.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), 0);
+                buf.clear();
+                p.processBlock (buf, midi);
+                for (int i = 0; i < 512; ++i)
+                {
+                    const float x = buf.getSample (0, i) + buf.getSample (1, i);
+                    e += x * x;
+                    de += (x - last) * (x - last);
+                    last = x;
+                }
+            }
+            return std::make_pair (10.0 * std::log10 (e + 1.0e-12), std::sqrt (de / (e + 1.0e-12)) * 48000.0 / 6.2831853);
+        };
+        const auto mid = play (-1, 0.0f);
+        std::printf ("MAC|%s|%s|%s|%u", list[(size_t) patch.recipe].id, gen::styleName (patch.style), patch.name.toRawUTF8(), seed);
+        for (int m = 0; m < 4; ++m)
+        {
+            const auto lo = play (m, 0.0f), hi = play (m, 1.0f);
+            std::printf ("|%s|%.1f|%.1f|%.0f|%.0f|%.0f", patch.tree["macroName" + juce::String (m + 1)].toString().toRawUTF8(), lo.first - mid.first, hi.first - mid.first,
+                         lo.second, mid.second, hi.second);
+        }
+        std::printf ("\n");
+        std::fflush (stdout);
+    }
+    return 0;
+}
+
+// --gen-baseline <wav dir>: the factory and pack presets played with the notes --gen-report uses.
+static int genBaseline (const juce::File& dir)
+{
+    dir.createDirectory();
+    auto pPtr = std::make_unique<ChurchSynthProcessor>();
+    auto& p = *pPtr;
+    int id = 0;
+    auto one = [&] (const FactoryPreset& fp) {
+        const juce::String cat (fp.category);
+        ++id;
+        if (cat != "Bass" && cat != "Keys" && cat != "Lead" && cat != "Pad" && cat != "Pluck" && cat != "Strings/Brass")
+            return;
+        PresetBuilder b;
+        fp.build (b);
+        auto tree = b.build (fp.name, fp.category);
+        if (gen::treeValue (tree, "seq_on") >= 0.5f)
+            return;
+        p.restoreStateTree (tree, ChurchSynthProcessor::LoadKind::Preset);
+        p.prepareToPlay (48000.0, 512);
+        const bool mono = gen::treeValue (tree, "voicing") < 2.0f;
+        const std::vector<int> notes = cat == "Bass" ? std::vector<int> { 36 } : mono ? std::vector<int> { 60 } : std::vector<int> { 48, 60, 64, 67 };
+        juce::AudioBuffer<float> all (2, 562 * 512), buf (2, 512);
+        for (int blk = 0; blk < 562; ++blk)
+        {
+            juce::MidiBuffer midi;
+            for (int n : notes)
+            {
+                if (blk == 0) midi.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), 0);
+                if (blk == 281) midi.addEvent (juce::MidiMessage::noteOff (1, n), 128);
+            }
+            buf.clear();
+            p.processBlock (buf, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                all.copyFrom (ch, blk * 512, buf, ch, 0, 512);
+        }
+        const auto f = dir.getChildFile (juce::String (id) + ".wav");
+        f.deleteFile();
+        juce::WavAudioFormat fmt;
+        if (std::unique_ptr<juce::AudioFormatWriter> w { fmt.createWriterFor (new juce::FileOutputStream (f), 48000.0, 2, 16, {}, 0) })
+            w->writeFromAudioSampleBuffer (all, 0, all.getNumSamples());
+        std::printf ("BASE|%s|-|%d|%s|%s|1|0|0|0|0|0|0\n", fp.category, id, fp.name, fp.name);
+    };
+    for (const auto& fp : factoryPresets())
+        one (fp);
+    for (const auto& pack : presetPacks())
+        for (const auto& fp : pack.presets())
+            one (fp);
+    return 0;
+}
+
+// --gen-report <count per type+style> [first seed] [wav dir]: generates patches and measures them:
+// level, brightness, attack, decay, cost, time until idle. One line per patch (GEN|...).
+static int genReport (int count, int firstSeed, const juce::String& wavDir)
+{
+    using Clock = std::chrono::steady_clock;
+    gen::Audition audition;
+    auto pPtr = std::make_unique<ChurchSynthProcessor>();
+    auto& p = *pPtr;
+    const std::atomic<bool> never { false };
+    constexpr double sr = 48000.0;
+    constexpr int bs = 128;
+    int fails = 0;
+    for (int type = 0; type < gen::NumTypes; ++type)
+        for (int style = 0; style < gen::NumStyles; ++style)
+            for (int k = 0; k < count; ++k)
+            {
+                gen::Request rq;
+                rq.type = type;
+                rq.style = style;
+                rq.seed = (uint32_t) (firstSeed + 1000 * type + 100 * style + k);
+                auto patch = gen::make (rq, {});
+                for (const auto& e : patch.errors)
+                {
+                    std::printf ("FAIL: %s: %s\n", gen::recipes()[(size_t) patch.recipe].id, e.toRawUTF8());
+                    ++fails;
+                }
+                const auto t0 = Clock::now();
+                audition.load (patch.tree);
+                const auto res = audition.measure (never);
+                const double auditionMs = std::chrono::duration<double> (Clock::now() - t0).count() * 1000.0;
+                gen::setTreeValue (patch.tree, "master_vol", res.volume);
+                p.restoreStateTree (patch.tree, ChurchSynthProcessor::LoadKind::Preset);
+                p.prepareToPlay (sr, bs);
+                const bool mono = gen::treeValue (patch.tree, "voicing") < 2.0f, bass = type == gen::TypeBass;
+                const std::vector<int> notes = bass ? std::vector<int> { 36 } : mono ? std::vector<int> { 60 } : std::vector<int> { 48, 60, 64, 67 };
+                juce::AudioBuffer<float> all (2, (int) (sr * 6.0)), buf (2, bs);
+                all.clear();
+                std::vector<double> cost;
+                const int offAt = (int) (sr * 3.0);
+                double tail = -1.0;
+                for (int pos = 0; pos < (int) (sr * 34.0); pos += bs)
+                {
+                    juce::MidiBuffer midi;
+                    for (int n : notes)
+                    {
+                        if (pos == 0)
+                            midi.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), 0);
+                        if (pos <= offAt && pos + bs > offAt)
+                            midi.addEvent (juce::MidiMessage::noteOff (1, n), offAt - pos);
+                    }
+                    buf.clear();
+                    p.processBlock (buf, midi);
+                    if (pos + bs <= all.getNumSamples())
+                        for (int ch = 0; ch < 2; ++ch)
+                            all.copyFrom (ch, pos, buf, ch, 0, bs);
+                    if (pos > offAt + bs && buf.getMagnitude (0, bs) == 0.0f)
+                    {
+                        tail = (pos - offAt) / sr;
+                        break;
+                    }
+                }
+                // Cost with 8 held notes.
+                p.prepareToPlay (sr, bs);
+                for (int b = 0; b < 600; ++b)
+                {
+                    juce::MidiBuffer midi;
+                    if (b == 1)
+                        for (int n : { 36, 48, 55, 60, 64, 67, 71, 74 })
+                            midi.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 90), 0);
+                    buf.clear();
+                    const auto c0 = Clock::now();
+                    p.processBlock (buf, midi);
+                    if (b > 200)
+                        cost.push_back (std::chrono::duration<double> (Clock::now() - c0).count());
+                }
+                std::sort (cost.begin(), cost.end());
+                const double cpu = cost[cost.size() / 5] / (bs / sr) * 100.0; // the calmer blocks: this machine is shared
+                const float pk = juce::Decibels::gainToDecibels (all.getMagnitude (0, all.getNumSamples()));
+                std::printf ("GEN|%s|%s|%u|%s|%s|%d|%.2f|%.1f|%.1f|%.2f|%.1f|%.0f\n", gen::typeName (type), gen::styleName (style), rq.seed,
+                             gen::recipes()[(size_t) patch.recipe].id, patch.name.toRawUTF8(), res.ok ? 1 : 0, res.volume, res.peakDb, pk, cpu, tail, auditionMs);
+                std::fflush (stdout);
+                if (wavDir.isNotEmpty())
+                {
+                    const juce::File f = juce::File (wavDir).getChildFile (juce::String (rq.seed) + ".wav");
+                    f.getParentDirectory().createDirectory();
+                    f.deleteFile();
+                    juce::WavAudioFormat fmt;
+                    if (std::unique_ptr<juce::AudioFormatWriter> w { fmt.createWriterFor (new juce::FileOutputStream (f), sr, 2, 16, {}, 0) })
+                        w->writeFromAudioSampleBuffer (all, 0, all.getNumSamples());
+                }
+            }
+    return fails == 0 ? 0 : 1;
+}
+
+// The patch generator: recipes are valid, sections stay separate, variations stay close, and
+// names never collide with saved presets.
+static int testGenerator()
+{
+    int failures = 0;
+    auto expect = [&failures] (bool ok, const juce::String& what) {
+        if (! ok)
+        {
+            std::printf ("FAIL: generator: %s\n", what.toRawUTF8());
+            ++failures;
+        }
+    };
+    // Every type and style: valid parameters and routes, all four macros in use, notes that read well.
+    std::set<int> used;
+    for (int type = 0; type < gen::NumTypes; ++type)
+        for (int style = 0; style < gen::NumStyles; ++style)
+        {
+            int choices = 0;
+            for (const auto& r : gen::recipes())
+                choices += r.type == type && r.weights[style] > '0' ? 1 : 0;
+            expect (choices >= 3, juce::String (gen::typeName (type)) + " / " + gen::styleName (style) + " has fewer than 3 recipes");
+            for (uint32_t seed = 1; seed <= 12; ++seed)
+            {
+                gen::Request r;
+                r.type = type;
+                r.style = style;
+                r.seed = seed * 31u;
+                const auto a = gen::make (r, {}), b = gen::make (r, {});
+                const auto id = juce::String (gen::recipes()[(size_t) a.recipe].id) + " seed " + juce::String (r.seed);
+                used.insert (a.recipe);
+                expect (a.errors.isEmpty(), id + ": " + a.errors.joinIntoString (", "));
+                expect (a.tree.isEquivalentTo (b.tree), id + " isn't repeatable");
+                expect (PresetManager::categories().contains (a.category) && a.name.length() > 4, id + ": name or category");
+                std::set<juce::String> macros;
+                for (const auto& rt : a.tree.getChildWithName ("ROUTES"))
+                    for (const char* k : { "src", "sc" })
+                        if (rt[k].toString().startsWith ("Macro"))
+                            macros.insert (rt[k].toString());
+                expect (macros.size() == 4, id + " doesn't use all four macros");
+                for (int m = 1; m <= 4; ++m)
+                    expect (! a.tree["macroName" + juce::String (m)].toString().startsWith ("Macro"), id + " has an unnamed macro");
+                const auto text = gen::describe (a.tree);
+                expect (text.length() > 250 && ! text.containsChar ('{') && text.contains ("Try:"), id + ": notes");
+            }
+        }
+    expect (used.size() == gen::recipes().size(), "some recipes were never picked (" + juce::String ((int) used.size()) + ")");
+
+    auto pPtr = std::make_unique<ChurchSynthProcessor>();
+    auto& p = *pPtr;
+    gen::Session session (p);
+    auto section = [&p] (bool fx) {
+        std::map<juce::String, float> m;
+        for (const auto& d : cs::parameterDefs())
+            if (d.id.startsWith ("fx_") == fx && ! d.id.startsWith ("macro") && d.id != "master_vol")
+                m[d.id] = p.apvts.getRawParameterValue (d.id)->load();
+        return m;
+    };
+    auto routeCount = [&p] (bool fx) {
+        int n = 0;
+        const auto r = p.getRoutes();
+        for (int i = 0; i < r.count; ++i)
+            n += juce::String (cs::modDestinations()[(size_t) r.routes[i].dest].id).startsWith ("fx_") == fx ? 1 : 0;
+        return n;
+    };
+    expect (session.run (gen::Everything, false, gen::TypeLead, gen::StyleSynthwave, 11), "a lead");
+    auto synth = section (false), fx = section (true);
+    int synthRoutes = routeCount (false);
+    const auto leadName = p.presetName();
+    expect (session.run (gen::FxOnly, false, gen::TypeLead, gen::StyleAmbient, 12), "new effects");
+    expect (section (false) == synth && routeCount (false) == synthRoutes, "New FX changed the synth section");
+    expect (section (true) != fx, "New FX changed nothing");
+    expect (p.presetName() == leadName, "New FX renamed the sound");
+    fx = section (true);
+    const int fxRoutes = routeCount (true);
+    expect (session.run (gen::SynthOnly, false, gen::TypePad, gen::StyleAmbient, 13), "new synth");
+    expect (section (true) == fx && routeCount (true) == fxRoutes, "New Synth changed the effects");
+    expect (section (false) != synth, "New Synth changed nothing");
+    p.undo();
+    for (const auto& [id, v] : section (false))
+        expect (std::abs (v - synth[id]) <= 1.0e-4f * std::max (1.0f, std::abs (v)), "undo after New Synth: " + id + " " + juce::String (v) + " / " + juce::String (synth[id]));
+
+    // New FX on factory presets: their own macros keep their targets; no macro does two jobs.
+    for (const auto& info : p.presets().all())
+    {
+        if (! info.factory || info.factoryIndex % 9 != 0)
+            continue;
+        p.presets().load (info);
+        const int before = routeCount (false);
+        const auto was = section (false);
+        expect (session.run (gen::FxOnly, false, gen::TypePad, gen::StyleWorship, 40u + (uint32_t) info.factoryIndex), info.name + ": new effects");
+        expect (routeCount (false) == before && section (false) == was, info.name + ": New FX changed the synth section");
+        const auto r = p.getRoutes();
+        for (int m = 0; m < 4; ++m)
+        {
+            bool onFx = false, onSynth = false;
+            for (int i = 0; i < r.count; ++i)
+                if (r.routes[i].source == cs::SrcMacro1 + m)
+                    (juce::String (cs::modDestinations()[(size_t) r.routes[i].dest].id).startsWith ("fx_") ? onFx : onSynth) = true;
+            expect (! (onFx && onSynth), info.name + ": macro " + juce::String (m + 1) + " controls both sections");
+        }
+        const auto notes = p.presets().currentNotes();
+        expect (notes.contains ("Effects:") && notes.length() > info.notes.length(), info.name + ": notes after New FX");
+    }
+
+    // Variations: something changes, the structure doesn't, and a long chain still plays.
+    expect (session.run (gen::Everything, false, gen::TypeKeys, gen::StyleGospel, 5), "keys");
+    const auto start = section (false);
+    const int routes = p.getRoutes().count;
+    for (uint32_t k = 0; k < 12; ++k)
+        expect (session.run (gen::Everything, true, -1, -1, 100u + k), "variation " + juce::String ((int) k));
+    const auto end = section (false);
+    int moved = 0;
+    for (const auto& [id, v] : end)
+        moved += v != start.at (id) ? 1 : 0;
+    expect (moved > 5, "variations change nothing");
+    for (const char* id : { "e1_type", "e2_type", "e1_on", "e2_on", "voicing", "f1_type", "e1_coarse", "e2_coarse", "e1_fine", "f_routing" })
+        expect (start.at (id) == end.at (id), juce::String ("a variation changed ") + id);
+    expect (p.getRoutes().count == routes && p.presetName().contains (" var 13"), "variation routes or name: " + p.presetName());
+    // An Init patch and a preset that isn't generated can be varied too.
+    p.presets().loadInit();
+    expect (session.run (gen::Everything, true, -1, -1, 9), "varying Init");
+
+    // Seq Lock keeps the pattern settings; saving keeps notes and tags and never reuses a name.
+    p.apvts.getParameter ("seq_lock")->setValueNotifyingHost (1.0f);
+    p.apvts.getParameter ("seq_swing")->setValueNotifyingHost (0.4f);
+    expect (session.run (gen::Everything, false, gen::TypePluck, gen::StylePop, 77), "a pluck");
+    expect (std::abs (p.apvts.getParameter ("seq_swing")->getValue() - 0.4f) < 1.0e-3f, "Seq Lock ignored");
+    p.apvts.getParameter ("seq_lock")->setValueNotifyingHost (0.0f);
+    auto& pm = p.presets();
+    const auto name = p.presetName(), cat = p.presetCategory();
+    juce::String err;
+    expect (pm.save (name, cat, "test", "", err), "save: " + err);
+    const auto saved = pm.currentInfo();
+    expect (! saved.factory && saved.notes.contains ("Effects:") && saved.tags.contains ("Pluck") && saved.tags.contains ("Generated"), "saved preset lost its notes or tags");
+    gen::Session again (p); // same request on a fresh session: the same name would come up
+    expect (again.run (gen::Everything, false, gen::TypePluck, gen::StylePop, 77) && p.presetName() != name, "a new sound took a saved preset's name");
+    pm.remove (saved);
+    if (failures == 0)
+        std::printf ("generator: %d recipes checked\n", (int) used.size());
+    return failures;
 }
 
 static int memReport (int instances)
@@ -1097,6 +1473,23 @@ int main (int argc, char** argv)
         return renderFx (juce::File (argv[2]), juce::File (argv[3]), argc, argv);
     if (argc > 1 && juce::String (argv[1]) == "--cpu-report")
         return cpuReport (argc > 2 ? juce::String (argv[2]) : juce::String());
+    if (argc > 1 && juce::String (argv[1]) == "--gen-report")
+        return genReport (argc > 2 ? juce::String (argv[2]).getIntValue() : 1, argc > 3 ? juce::String (argv[3]).getIntValue() : 1,
+                          argc > 4 ? juce::String (argv[4]) : juce::String());
+    if (argc > 1 && juce::String (argv[1]) == "--gen-macros")
+        return genMacros (argc > 2 ? juce::String (argv[2]).getIntValue() : 1);
+    if (argc > 2 && juce::String (argv[1]) == "--gen-baseline")
+        return genBaseline (juce::File (argv[2]));
+    if (argc > 1 && juce::String (argv[1]) == "--gen-notes") // what the text looks like: <type> <style> <seed>
+    {
+        gen::Request rq;
+        rq.type = juce::String (argv[2]).getIntValue();
+        rq.style = juce::String (argv[3]).getIntValue();
+        rq.seed = (uint32_t) juce::String (argv[4]).getIntValue();
+        const auto patch = gen::make (rq, {});
+        std::printf ("%s [%s]\n\n%s\n", patch.name.toRawUTF8(), patch.category.toRawUTF8(), gen::describe (patch.tree).toRawUTF8());
+        return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--mem-report")
         return memReport (argc > 2 ? juce::String (argv[2]).getIntValue() : 4);
     if (argc > 3 && juce::String (argv[1]) == "--render-pack")
@@ -1143,6 +1536,13 @@ int main (int argc, char** argv)
                     ++failures;
                 }
         }
+    }
+
+    if (argc == 1 || juce::String (argv[1]) == "--gen-test")
+    {
+        failures += testGenerator();
+        if (argc > 1)
+            return failures == 0 ? 0 : 1;
     }
 
     // Every parameter has a help-bar explanation.

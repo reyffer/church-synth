@@ -125,6 +125,7 @@ private:
     const SynthParams* gParams = &params;
     static constexpr float kLimitThreshold = 0.891f; // -1 dBFS
     float limEnv = 0.0f, limRelease = 0.0001f;
+    float dcL = 0.0f, dcR = 0.0f, dcCoeff = 0.001f; // 8 Hz high-pass at the output (see renderChunk)
 
     // Sequencer / arpeggiator.
     struct SeqSink final : SeqArp::Sink

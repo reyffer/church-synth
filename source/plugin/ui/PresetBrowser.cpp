@@ -180,7 +180,8 @@ void PresetBrowser::refresh()
         }
     const auto info = pm.currentInfo();
     del.setEnabled (! info.factory && info.file.existsAsFile());
-    notes.setText (info.notes.isNotEmpty() ? info.notes : juce::String ("No notes for this preset yet."), false);
+    const auto text = pm.currentNotes();
+    notes.setText (text.isNotEmpty() ? text : juce::String ("No notes for this preset yet."), false);
     favBtn.lit = pm.isFavourite (info);
     favBtn.repaint();
     rebuildSide();

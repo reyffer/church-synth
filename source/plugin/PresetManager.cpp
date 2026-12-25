@@ -1,5 +1,7 @@
 #include "PresetManager.h"
 
+#include "generator/Generator.h"
+
 #include "dsp/fx/Effects.h"
 
 namespace
@@ -111,6 +113,12 @@ PresetBuilder& PresetBuilder::macroName (int m, const juce::String& name)
 {
     macroNames[juce::jlimit (0, 3, m)] = name;
     return *this;
+}
+
+float PresetBuilder::value (const juce::String& id) const
+{
+    const auto c = params.getChildWithProperty ("id", id);
+    return c.isValid() ? (float) c["value"] : 0.0f;
 }
 
 juce::ValueTree PresetBuilder::build (const juce::String& name, const juce::String& category) const
@@ -277,7 +285,8 @@ bool PresetManager::save (const juce::String& name, const juce::String& category
     // Re-saving the loaded user preset (it may live in a pack subfolder): overwrite it in place.
     const bool inPlace = ! cur.factory && cur.file.existsAsFile() && cur.name == name.trim();
     const auto file = inPlace ? cur.file : folder.getChildFile (safeFileName (name) + kExtension);
-    if (! writePresetFile (file, name, category, author, description, cur.tags))
+    const auto tags = cur.tags.isEmpty() ? parseTags (proc.createStateTree()["patchTags"].toString()) : cur.tags;
+    if (! writePresetFile (file, name, category, author, description, tags, currentNotes()))
     {
         error = "Couldn't write " + file.getFullPathName();
         return false;
@@ -337,6 +346,20 @@ PresetInfo PresetManager::currentInfo()
     p.name = proc.presetName();
     p.category = proc.presetCategory();
     return p;
+}
+
+juce::String PresetManager::currentNotes()
+{
+    const auto saved = currentInfo().notes;
+    const auto tree = proc.createStateTree();
+    const auto made = gen::describe (tree);
+    if (made.isEmpty())
+        return saved;
+    if (tree["notesSynth"].toString().isNotEmpty() || saved.isEmpty())
+        return made;
+    // New effects on a sound with notes of its own: keep those, with the effects part replaced.
+    const int fx = saved.indexOf ("Effects:\n");
+    return (fx >= 0 ? saved.substring (0, fx).trimEnd() : saved) + "\n\n" + made;
 }
 
 void PresetManager::loadFavourites()

@@ -2,6 +2,7 @@
 #include "ui/QuickConnect.h"
 #include "ui/ModWheels.h"
 #include "ui/Help.h"
+#include "ui/GeneratorPanel.h"
 #include "PresetManager.h"
 
 #include <functional>
@@ -376,10 +377,11 @@ class ChurchSynthEditor::Root final : public juce::Component
 {
 public:
     explicit Root (ui::UiContext& c)
-        : ctx (c), top (c), synth (c), fx (c), seq (c), strip (c), tabs (c), footer (c), browser (c), wheels (c), quick (c)
+        : ctx (c), top (c), synth (c), fx (c), seq (c), strip (c), tabs (c), footer (c), browser (c), wheels (c), quick (c), generator (c)
     {
         for (auto* comp : std::initializer_list<juce::Component*> { &top, &synth, &fx, &seq, &strip, &tabs, &footer })
             addAndMakeVisible (comp);
+        addChildComponent (generator);
         addChildComponent (browser);
         addAndMakeVisible (linkOverlay);
         addAndMakeVisible (wheels);
@@ -392,7 +394,7 @@ public:
             return browser.isVisible() || appearance.isVisible() || ctx.draggingSource >= 0 || (dnd != nullptr && dnd->isDragAndDropActive());
         };
         quick.tileBounds = [this] (int src) { return getLocalArea (&strip, strip.tileBounds (src)); };
-        quick.onSourceClicked = [this] (int src) { tabs.showTabForSource (src); };
+        quick.onSourceClicked = [this] (int src) { showGenerator (false); tabs.showTabForSource (src); };
         wheels.tileBounds = [this] (int s) { return getLocalArea (&strip, strip.tileBounds (s)).toFloat(); };
         wheels.blocked = [this] {
             auto* dnd = juce::DragAndDropContainer::findParentDragContainerFor (this);
@@ -406,8 +408,11 @@ public:
         top.onPrev = [this] { browser.step (-1); };
         top.onNext = [this] { browser.step (1); };
         top.onSave = [this] { browser.saveOver(); };
+        top.onGenerate = [this] { showGenerator (! generator.isVisible() || browser.isVisible()); };
+        generator.onClose = [this] { showGenerator (false); };
+        generator.onSave = [this] { browser.saveOver(); };
         browser.onClose = [this] { showBrowser (false); };
-        strip.onSourceClicked = [this] (int s) { tabs.showTabForSource (s); };
+        strip.onSourceClicked = [this] (int s) { showGenerator (false); tabs.showTabForSource (s); };
         footer.onRoutes = [this] { showRoutes(); };
         addMouseListener (this, true); // see every click (to close the mod wheels / links)
         setSize (kW, kH);
@@ -589,6 +594,7 @@ public:
         strip.setBounds (2, 392, kW - 4, 104);
         tabs.setBounds (2, 500, kW - 4, 270);
         footer.setBounds (0, kH - 28, kW, 28);
+        generator.setBounds (2, 500, 1060, 270); // over the mod tabs; the macros stay visible
         browser.setBounds (0, 44, kW, kH - 44 - 28);
         linkOverlay.setBounds (getLocalBounds());
         wheels.setBounds (getLocalBounds());
@@ -626,6 +632,19 @@ public:
         top.refresh();
     }
 
+    void showGenerator (bool show)
+    {
+        if (show)
+        {
+            if (browser.isVisible())
+                showBrowser (false);
+            ctx.clearSource(); // its connection lines would point behind the panel
+        }
+        generator.setVisible (show);
+        top.generatorOpen = show;
+        top.refresh();
+    }
+
     void showAppearance()
     {
         appearance.set (ui::currentAppearance());
@@ -649,6 +668,7 @@ public:
         tabs.refreshView();
         top.refresh();
         footer.refresh();
+        generator.refresh();
         if (browser.isVisible())
             browser.repaint();
     }
@@ -681,6 +701,7 @@ public:
     ModLinksOverlay linkOverlay;
     ui::ModWheels wheels;
     ui::QuickConnect quick;
+    ui::GeneratorPanel generator;
     AppearancePanel appearance;
 };
 
@@ -773,6 +794,11 @@ bool ChurchSynthEditor::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress::escapeKey && root->quick.isPlusShown())
     {
         root->quick.hide();
+        return true;
+    }
+    if (k == juce::KeyPress::escapeKey && root->generator.isVisible() && ! root->browser.isVisible() && ! root->wheels.isOpen())
+    {
+        root->showGenerator (false);
         return true;
     }
     if (k == juce::KeyPress::escapeKey && root->wheels.isOpen())
@@ -896,6 +922,15 @@ bool ChurchSynthEditor::filterLiveForTest (int filter)
     return live;
 }
 
+bool ChurchSynthEditor::generateForTest (int what, bool variation, int type, int style, uint32_t seed)
+{
+    root->showGenerator (what >= 0);
+    if (what < 0)
+        return true;
+    root->generator.choose (type, style);
+    return root->generator.generate ((gen::What) what, variation, seed);
+}
+
 void ChurchSynthEditor::setEnvViewForTest (bool bars)
 {
     root->tabs.setEnvBars (bars);
@@ -961,6 +996,7 @@ void ChurchSynthEditor::showMenu()
     m.addItem (2, "Save preset");
     m.addItem (3, "Save preset as...");
     m.addItem (4, "Preset browser");
+    m.addItem (9, "Generator");
     m.addSeparator();
     m.addItem (5, "Mod routes list...");
     m.addItem (6, "Open the Church Synth folder");
@@ -975,6 +1011,7 @@ void ChurchSynthEditor::showMenu()
         else if (r == 2) root->browser.saveOver();
         else if (r == 3) root->browser.saveAs();
         else if (r == 4) root->showBrowser (true);
+        else if (r == 9) root->showGenerator (true);
         else if (r == 5) root->showRoutes();
         else if (r == 6)
         {

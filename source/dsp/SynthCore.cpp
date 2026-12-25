@@ -8,6 +8,7 @@ void SynthCore::setSampleRate (float sr) noexcept
 {
     sampleRate = sr;
     limRelease = 1.0f - std::exp (-1.0f / (0.15f * sr)); // 150 ms limiter release
+    dcCoeff = 1.0f - std::exp (-6.2831853f * 8.0f / sr);
     idleAfter = (int) (0.25f * sr);                        // a quarter second of silence
     seq.setSampleRate (sr);
     for (auto& v : voices)
@@ -28,6 +29,7 @@ void SynthCore::reset() noexcept
         f.reset();
     for (auto& r : gRand)
         r.reset (gRng);
+    dcL = dcR = 0.0f;
     numHeld = 0;
     sustainPedal = false;
     bend = 0.0f;
@@ -665,7 +667,11 @@ void SynthCore::renderChunk (float* outL, float* outR, int n) noexcept
     const float sideGain = monoCheck.load (std::memory_order_relaxed) ? 0.0f : std::clamp (params.masterWidth, 0.0f, 1.0f);
     for (int i = 0; i < n; ++i)
     {
-        float l = outL[i] * g, r = outR[i] * g;
+        // Pulse waves, hard sync and asymmetric drive carry a DC offset: inaudible, but it
+        // eats headroom and moves the subs. An 8 Hz one-pole high-pass removes it.
+        dcL += dcCoeff * (outL[i] - dcL);
+        dcR += dcCoeff * (outR[i] - dcR);
+        float l = (outL[i] - dcL) * g, r = (outR[i] - dcR) * g;
         if (sideGain < 1.0f)
         {
             const float mid = 0.5f * (l + r), side = 0.5f * (l - r) * sideGain;

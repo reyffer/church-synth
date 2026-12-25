@@ -56,6 +56,7 @@ public:
     juce::ValueTree treeFor (const PresetInfo& p); // the preset's state tree (empty if unreadable)
     int indexOfCurrent();                          // in all(), or -1
     PresetInfo currentInfo();
+    juce::String currentNotes(); // "How it's built" of the sound as it is now (generated sounds: live values)
 
     // --- Tags ------------------------------------------------------------------------------
     // Every preset has default tags (factory: built in; user files: a "tags" attribute).
@@ -150,6 +151,7 @@ public:
     PresetBuilder& fx (int slot, int type, std::initializer_list<std::pair<int, float>> knobs = {});
     PresetBuilder& pattern (const cs::SeqPattern& p);
     PresetBuilder& macroName (int m, const juce::String& name);
+    float value (const juce::String& id) const; // what's set so far (real units)
     juce::ValueTree build (const juce::String& name, const juce::String& category) const;
     juce::StringArray errors; // unknown IDs, menu items or routes (checked by the state test)
 
