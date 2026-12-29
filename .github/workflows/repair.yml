@@ -1,0 +1,50 @@
+name: repair test
+on: { push: { branches: [repair-test] } }
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-14, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: The line as it will be pasted, on a messy Mac
+        run: |
+          set -x
+          SH=/Library/Audio/Plug-Ins; US="$HOME/Library/Audio/Plug-Ins"; KEEP="$HOME/Library/Application Support/Church Synth/Old copies"
+          LINE="curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/installer/repair.sh"
+          curl -fsSLo z.zip https://github.com/reyffer/church-synth/releases/latest/download/ChurchSynth-Mac-Installer.zip && unzip -q z.zip
+          S="Church Synth Installer"
+          sudo mkdir -p "$SH/Components" "$SH/VST3"; mkdir -p "$US/Components" "$US/VST3"
+          # shared copies owned by root; ours old; a renamed one; one root-owned in our folder; an unrelated plug-in
+          sudo cp -R "$S/Church Synth.component" "$SH/Components/"; sudo cp -R "$S/Church Synth.vst3" "$SH/VST3/"
+          sudo /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.9.0" "$SH/Components/Church Synth.component/Contents/Info.plist"
+          cp -R "$S/Church Synth.component" "$US/Components/ChurchSynth 2.component"
+          sudo cp -R "$S/Church Synth.component" "$US/Components/"
+          xattr -w com.apple.quarantine "0081;00000000;Safari;" "$US/Components/ChurchSynth 2.component"
+          mkdir -p "$US/Components/Church Clouds.component"
+          $LINE | zsh | tee log.txt
+          grep -q "IT WORKED" log.txt
+          test ! -e "$SH/Components/Church Synth.component" -a ! -e "$SH/VST3/Church Synth.vst3" -a ! -e "$US/Components/ChurchSynth 2.component"
+          test -d "$US/Components/Church Clouds.component" -a -d "$US/VST3/Church Synth.vst3"
+          test "$(auval -a 2>/dev/null | grep -c 'Chsy Ryfr')" = 1
+          ls "$KEEP"/*; pbpaste
+          echo "== again, on a clean Mac"
+          $LINE | zsh | tee log2.txt; grep -q "IT WORKED" log2.txt
+          echo "== MainStage open"
+          cp /bin/sleep ./MainStage && codesign -f -s - ./MainStage && (./MainStage 60 &) ; sleep 1
+          $LINE | zsh | tee log3.txt || true; grep -q "MainStage is open" log3.txt; killall MainStage
+          echo "== no internet"
+          H=$(shasum "$US/Components/Church Synth.component/Contents/MacOS/Church Synth")
+          $LINE | CS_ZIP_URL=https://github.com/reyffer/church-synth/nothing.zip zsh | tee log4.txt || true; grep -q "download failed" log4.txt
+          test "$H" = "$(shasum "$US/Components/Church Synth.component/Contents/MacOS/Church Synth")"
+      - name: The password window, for real
+        run: |
+          set -x
+          # Same AppleScript, answered by a test account, plus a wrong password.
+          sudo sysadminctl -addUser cstest -password "Pa55-word" -admin 2>&1 | tail -2
+          sudo mkdir -p "/tmp/shared dir/It's old"
+          printf '%s\n' "/bin/mv '/tmp/shared dir/It'\\''s old' '/tmp/shared dir/moved'" > /tmp/a.sh
+          sed -n "/<<'OSA'/,/^OSA/p" installer/repair.sh | sed '1d;$d' > as.applescript; cat as.applescript
+          osacompile -o x.scpt as.applescript && echo "compiles"
+          sed 's/with administrator privileges/user name "cstest" password "Pa55-word" with administrator privileges/; s/with prompt "[^"]*"//' as.applescript > as2.applescript
+          osascript - /tmp/a.sh < as2.applescript; test -d "/tmp/shared dir/moved"
