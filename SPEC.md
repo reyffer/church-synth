@@ -1,9 +1,11 @@
-# Church Synth — Feature Spec (v0.11)
+# Church Synth — Feature Spec (v0.11.2)
 
 Name: **Church Synth**.
 A lean, reliable polysynth built for Reyffer's MainStage rig: M1 MacBook Pro, 16 GB, several instances per concert, pads, keys, plucks, leads and sequences for Saturday services.
 
 Reference: Arturia Pigments 7.0.1 (manual + screenshots in this folder). We take its **architecture and workflow** as the model. We do not copy its code, factory content, UI artwork or brand names. Where this spec says "our take on X", we build our own version from the idea, under our own name.
+
+Project state, algorithms, rejected approaches, known issues and open tasks are in [HANDOVER.md](HANDOVER.md). Where an early section below describes something that was never built, §12 says so.
 
 ---
 
@@ -76,7 +78,7 @@ Either main engine can use the other as its Modulator source (both at once is al
 
 ### 3.4 Content we must create ourselves
 We can't ship Arturia's wavetables or noise samples. Plan:
-- **Wavetables:** generated in code at build time. Basic shapes, PWM sweeps, saw↔square morphs, additive "drawbar organ", vowel/formant sweeps, bright/dark harmonic sweeps, soft "vintage" shapes. Target 40–60 tables in a few categories. Plus user import.
+- **Wavetables:** generated in code, each one when it is first selected. Basic shapes, PWM sweeps, saw↔square morphs, additive "drawbar organ", vowel/formant sweeps, bright/dark harmonic sweeps, soft "vintage" shapes. Target 40–60 tables in a few categories. Plus user import.
 - **Noise:** generated in code: white, pink, red, blue, rumble, wide (stereo) variants, plus textures (vinyl crackle, tape hiss, air/breath, rain-like). Plus user WAV import (for sounds Reyffer records or downloads).
 
 ### 3.5 New engine types: Organ (built, v0.5), Section (built, v0.6) and Modelled (planned)
@@ -149,7 +151,7 @@ The missing piece in our current string and brass presets is not the oscillator:
 - **Presets:** 4 factory presets (Section Strings Init, Section Brass Init, Worship Section Strings, Worship Section Horns), and two downloadable packs: **Pack 4 II – Orchestral Strings (Section engine)** and **Pack 5 II – Brass (Section engine)**, the 20 + 20 sounds of Packs 4 and 5 rebuilt, names ending in "II" (preset keys are category + name, so the same names would have shared tags and favourites with the originals). Mod wheel = Dynamics throughout; brass also velocity → Dynamics.
 
 ##### Brass, retuned against sampled brass (v0.7.0)
-Measured against Logic's orchestral brass and Studio Horns on three MIDI files (chord stabs, soft held chords, a mono line); method, numbers and charts in the project doc BRASS-ANALYSIS.md, tools in `tools/brass_analysis`, renders with `cs_state_test --render-midi`. Brass family only: strings render bit for bit as in v0.6 (checked on 43 renders).
+Measured against Logic's orchestral brass and Studio Horns on three MIDI files (chord stabs, soft held chords, a mono line); method, numbers and charts in `docs/BRASS-ANALYSIS.md`, tools in `tools/brass_analysis`, renders with `cs_state_test --render-midi`. Brass family only: strings render bit for bit as in v0.6 (checked on 43 renders).
 - **Bell, not note:** the players' low-pass follows the note at 0.4 octave per octave around C5, and a **bell radiation shelf** (one-pole, −16 dB below the bell's corner: Trumpet 1.1 kHz, Trombone 650 Hz, Horn 900 Hz, Muted 1.4 kHz, others 800 Hz) cuts the fundamental region, so low notes keep their upper harmonics (solo trumpet brightness now rises 0.46 octave per octave; sampled 0.38–0.58; v0.6 0.87).
 - **Soft brass:** the brightness curve is 7·Dynamics² octaves (closes more when soft), a second 12 dB stage opens with Dynamics (24 dB/oct when soft, out of the way at ff), and the pulse starts at 38 % width instead of a hollow square.
 - **Attack follows Dynamics:** τ = 0.15 s · 2^(−3.3·Attack) · (1 + 40·(1 − Dynamics)^2.2), at most 0.3 s; the first third of the level comes at the loud speed (soft brass is −10 dB within ~50 ms, then creeps up). Loud trumpets −3 dB at ~35 ms, soft chords 250–330 ms, as sampled.
@@ -162,7 +164,7 @@ Measured against Logic's orchestral brass and Studio Horns on three MIDI files (
 - **Cost:** brass 8 notes ≈ +15 % (two more one-poles per player, the shelf); every other bench case within noise.
 
 ##### Strings, retuned against sampled strings (v0.8.0)
-Measured against Logic Strings, Logic Studio Strings and Pocket Strings on one MIDI file (held chords with a moving line, short accents and ghost notes, an mf and a pp chord from silence); method and numbers in the project doc STRINGS-ANALYSIS.md, tools in `tools/strings_analysis`. Strings family only: brass renders bit for bit as in v0.7 (22 renders of Pack 5 II and the factory brass on the stab, pad and solo files).
+Measured against Logic Strings, Logic Studio Strings and Pocket Strings on one MIDI file (held chords with a moving line, short accents and ghost notes, an mf and a pp chord from silence); method and numbers in `docs/STRINGS-ANALYSIS.md`, tools in `tools/strings_analysis`. Strings family only: brass renders bit for bit as in v0.7 (22 renders of Pack 5 II and the factory brass on the stab, pad and solo files).
 - **Bow attack follows Dynamics, in two stages:** the bow speaks to about −10 dB with τ = tb · (1 + 3.5 · soft^0.9), then the tone swells with τ = tb · (1 + 5.5 · soft^0.86), where tb = 0.18 s · 2^(−3.9 · Attack) (the v0.7 time) and soft = 1 − Dynamics. At full Dynamics both are tb, so marcato is as before. Sections now reach −3 dB at 145–235 ms at mf and 0.5–0.7 s at pp (sampled: median 295 / 451 ms; v0.7: 95 / 145 ms).
 - **Bow scrape:** each stroke starts with broadband bow noise (rises in 8 ms, lasts about a third of the bow's speak time, at most τ 50 ms), not tied to the tone's level, scaled by Noise. Noise share in the first 120 ms: −20 … −22 dB at mf, −11 … −13 dB at pp against −25 dB held (sampled: mf −12 … −18, pp −6 … −13, held −21 … −28; v0.7 had no change at the start).
 - **Width like a room recording:** besides the panning, Width delays each player into the far channel (0.9 ms at the edge seat plus up to ±0.3 ms scatter, × Width; fractional, gliding when Width moves) and tilts the two sides' body peaks (±25 % × Width, alternate peaks). Side / mid at Width 0.7: −5 … −8 / −2 … +1.5 / −1 … 0 dB (low / mid / high bands; with the hall −4 … −6 / −1 … +1.5 / −1 … 0; sampled −2 … −5 / −0.3 … −3 / −1 … +1.4; v0.7 −8 … −13). Width 0 stays exactly mono. In mono the upper mids are ~2.5 dB lower than the stereo average (the channels are now largely uncorrelated, as in a spaced-pair recording); lower Width if a mono PA matters more than the spread.
@@ -433,10 +435,10 @@ Inspired by how Unisynth is used (type + genre → a whole patch); recipes, name
 - **From scratch**, our own code. **Surge XT** (GPL-3) is used only as a *reference* for tricky DSP (anti-aliased oscillators, filter models, BBD chorus), not copied, so our licensing stays our choice.
 - **Build:** public GitHub repo (reyffer/church-synth). GitHub Actions builds the Mac AU + VST3 on a macOS runner and the Windows VST3 on a Windows runner, so Reyffer only downloads and installs. DSP is unit-tested offline (render a MIDI file to WAV and check level, aliasing, CPU timing) on every commit.
 - **CPU techniques:**
-  - Voices processed 4 at a time with SIMD (NEON on M1).
+  - SIMD, four lanes at a time (NEON on Apple Silicon, SSE2 on Intel): unison voices, Section players, body resonators and reverb lines in groups of four; the common filters take left and right together (v0.9.1). Voices themselves are rendered one after another.
   - Modulation computed at control rate (every 16–32 samples) and smoothed. Audio-rate only where it matters (FM, filter FM, envelopes on amp).
   - Engines, filters, FX slots and mod sources that are off or unassigned cost **zero**.
-  - Band-limited oscillators (polyBLEP / mip-mapped wavetables), no global oversampling. Oversampling only inside drive filters and distortion, with a quality setting.
+  - Band-limited oscillators (polyBLEP / mip-mapped wavetables), no global oversampling. Only the Distortion effect is oversampled (2×).
   - Voice stealing with fast fade, idle-voice detection, denormal protection.
   - Hard caps: 16 voices × 8 unison max, with a sensible default (Poly 8).
   - Preset loading prepared off the audio thread, swapped atomically.
@@ -452,7 +454,9 @@ Inspired by how Unisynth is used (type + genre → a whole patch); recipes, name
 7. **Presets + browser + UI polish**, factory preset set aimed at worship (pads, keys, plucks, swells, ambient beds, arps).
 8. **Organ engine** (§3.5) + Organ Scanner FX + organ presets. *Done in v0.5.0.*
 9. **Section engine** (§3.5) with body / bell resonators; Pack 4 and Pack 5 rebuilt on it. *Done in v0.6.0.*
-10. **Modelled engine** (§3.5, experimental), only after 8 and 9 are proven.
+10. **Modelled engine** (§3.5, experimental). On hold until the Organ and Section engines have been used live.
+11. **Patch generator** (§8.2). *Done in v0.10.0.*
+12. **Updates and preset pack from inside the plug-in** (§8.3). *Done in v0.11.0.*
 
 ## 10. Excluded
 
@@ -467,6 +471,8 @@ Inspired by how Unisynth is used (type + genre → a whole patch); recipes, name
 
 | Date | Decision |
 |---|---|
+| 2026-12-31 | Church Synth moves into a new Claude Project, **Church Audio Lab**, as one of several applications. No code changes: name, plug-in codes, bundle ID, parameter IDs, preset format, `Documents/Church Synth` and the repository address stay (installed versions look for updates at that address). `HANDOVER.md` written; the effects analysis moved into `docs/`; §12 lists what this spec promised and the code doesn't have. |
+| 2026-12-29 | One-line clean install for Macs (`installer/repair.sh`), after v0.11 on the aux player's Mac left MainStage without the synth on 26 December: moves every copy out of the user and shared plug-in folders, installs the newest approved version, runs Apple's test and puts a report on the clipboard. Tested on Intel and Apple Silicon with planted copies. The outcome on his Mac isn't known yet. |
 | 2026-11-04 | Name: **Church Synth**. |
 | 2026-11-04 | Build from scratch. Surge XT used only as a DSP reference, never copied. |
 | 2026-11-04 | Keep Rage-style and Ripple-style filters and the Corroder-style effect. Drop the Reverb filter. |
@@ -480,7 +486,7 @@ Inspired by how Unisynth is used (type + genre → a whole patch); recipes, name
 | 2026-11-06 | Preset packs round 13: Pack 14 Special FX (20: nature, sci-fi, transitions, oddities), notes written as sound-design lessons. Owner clarified the 'keep it tonal' guideline applies to worship sounds only; Special FX may be noise-based. |
 | 2026-11-06 | Preset packs round 14 (last of the agreed order): Pack 15 Acoustic Pianos (20: grands, soul/gospel incl. an R&B ballad piano, uprights, character, piano+pad/strings layers), all synthesised. Recipe: 'Sine to Saw' wavetable string with 3 unison voices started in phase (Unison Phase 0) so they bloom and beat, a fast-fading FM strike layer (double decay), hammer noise, velocity to level/filter/table position, decay curve 20 with key-tracked decay. Notes are honest that these don't replace a sampled grand. `--render-pack` now plays a piano phrase for Keys presets tagged Piano, and takes `sweep` as a fifth argument (single notes C1–C7, then middle C at three velocities) for checking decay and velocity response. |
 | 2026-11-11 | v0.3.0, learning aids for the aux keys players: preset browser tag chips collapsed to the 12 most-used (Show all tags), User bank expands into its subfolders, Favourite folders (playlists, a preset can be in several; Favourite Folders.xml); sound LEDs on engine tabs and every oscillator / noise / wavetable / modulator / Utility part (peak after its volume, engine volume and amp envelope, i.e. what goes into the filters; measured only while the editor is open, audio unchanged — a test checks it bit for bit); travelling dots on envelopes, LFOs and functions (one per sounding voice, newest bright; a shared generator shows one; unused generators don't run so show none); mod strip: dot on routed tiles, faded lines from the selected source to its knobs on screen plus +n badges on the tabs / pages hiding more targets, and clicking a knob lights up the sources modulating it. Bench unchanged within noise. |
-| 2026-11-25 | v0.4.0 effects, tuned against reference renders (project doc FX-ANALYSIS.md; tools in `tools/fx_analysis`, `cs_fxcli`, `cs_state_test --render-fx`): Reverb gains Mod Depth / Mod Rate / Brightness, 6 diffusers + direct early diffusion (early kurtosis 343 → 8, target 13), brighter defaults; at Decay 2.9 s, Mod 0.6/0.65, Brightness 0.7 it matches the reference modulated reverb's RT60 per band, tail tilt and pitch smear (42 vs 45 cents RMS). Chorus: Pigments-like defaults, independent right-side LFO. Vintage Chorus: rebuilt on the classic structure (taps measured within 0.2 ms of the reference, opposite-phase L/R, I+II mono, same band coherence / side-mid), plus Brightness and Wide (Wide 1 + Brightness 1 matches the bigger poly chorus' side/mid and coherence within 0.5 dB / 0.05). Super Unison: per-side voice sets (mid-band L/R coherence 0.75 → 0.0 at 100 % wet), mono bass (side HP 250 Hz), default ±20 cents. Owner's decision: existing presets may sound different; states saved before (stateVersion < 5) get the reverb's new modulation defaults and neutral brightness (`migrateState`), as do old user FX presets (.csfx without the `v2` marker). |
+| 2026-11-25 | v0.4.0 effects, tuned against reference renders (`docs/FX-ANALYSIS.md`; tools in `tools/fx_analysis`, `cs_fxcli`, `cs_state_test --render-fx`): Reverb gains Mod Depth / Mod Rate / Brightness, 6 diffusers + direct early diffusion (early kurtosis 343 → 8, target 13), brighter defaults; at Decay 2.9 s, Mod 0.6/0.65, Brightness 0.7 it matches the reference modulated reverb's RT60 per band, tail tilt and pitch smear (42 vs 45 cents RMS). Chorus: Pigments-like defaults, independent right-side LFO. Vintage Chorus: rebuilt on the classic structure (taps measured within 0.2 ms of the reference, opposite-phase L/R, I+II mono, same band coherence / side-mid), plus Brightness and Wide (Wide 1 + Brightness 1 matches the bigger poly chorus' side/mid and coherence within 0.5 dB / 0.05). Super Unison: per-side voice sets (mid-band L/R coherence 0.75 → 0.0 at 100 % wet), mono bass (side HP 250 Hz), default ±20 cents. Owner's decision: existing presets may sound different; states saved before (stateVersion < 5) get the reverb's new modulation defaults and neutral brightness (`migrateState`), as do old user FX presets (.csfx without the `v2` marker). |
 | 2026-11-27 | Planned three new engine types (§3.5): **Organ** (tonewheel model + Organ Scanner FX), **Section** (independent players + body / bell resonator, for strings and brass) and **Modelled** (waveguide bowed string and lip brass, experimental, last). Aim: replace the other plugins in the MainStage rig except the acoustic piano. Owner's condition: existing sounds must not get heavier, so new engines cost nothing when not selected and every existing `cs_bench` case must stay within noise before merging. Build order Organ → Section → Modelled. |
 | 2026-11-27 | v0.5.0, Milestone 8: Organ engine (`EngineType` 2; tonewheel model, §3.5 "Organ as built") and the Organ Scanner effect (FX type 21), 11 organ factory presets, 8 FX presets (scanner, rotary). Choices made: Bass All the Way Down on by default (the 16' keeps its own wheels; off = the folding of smaller organs); leakage = each drawbar's compartment partner wheel; percussion shared per engine slot in `SynthCore` and gated by the key count (sustain pedal ignored); organ voice state sits beside the other engines' (≈0.4 KB, no union needed); Expression (CC11) defaults to full until the pedal moves (MIDI convention; before, an unsent CC11 read as 0). Bench gate passed: every existing case within noise; the organ costs a fifth of the analog pad. A state test round-trips every engine type and every factory preset, and old presets get the organ defaults. |
 | 2026-11-28 | v0.6.0, Milestone 9: Section engine (`EngineType` 3, §3.5 "Section as built"): independent seeded players, Dynamics driving level / brightness / vibrato, strings and brass attacks (Bite, Blat, Scoop, sforzando), bow / breath noise, 9 body / bell shapes, legato slur, a 64-player budget. 4 factory presets; Packs 4 and 5 rebuilt as **Pack 4 II** and **Pack 5 II** (originals unchanged). Choices made: brass players are a narrowing pulse (not a fixed pulse / saw blend) because only that made loud brass brighter than loud strings; noise is one band-pass per note (not per player); body banks are stereo; rebuilt presets are named "… II"; Expression is not used (Dynamics on the mod wheel, as in orchestral libraries). Bench gate: interleaved A/B against v0.4 within ±3 % on every case after moving the new engines' state to the end of the voice and keeping their render out of line. Also: long preset names no longer run into the category label in the top bar. |
@@ -517,3 +523,19 @@ Inspired by how Unisynth is used (type + genre → a whole patch); recipes, name
 | 2026-11-04 | Milestone 4 done: 15 filter models (Classic, Cluster, Phaser, Formant, Surgeon, LoFi, Comb, Drive, Allpass, Ladder, Sallen-Key, OTA 4-Pole, SVF Morph, Multimode, Lowpass Gate), audio-rate filter FM (Engine 1, Engine 2, Utility, Noise), Sum / Split / Split Reversed output. Each filter exposes Model, Model Mode, Cutoff, Resonance, Drive and Controls A/B/C; what A/B/C do per model is listed in §4.4 (the UI milestone labels them per model). Voices now write to Main / FX A / FX B / Direct buses, summed until the FX milestone. |
 | 2026-11-04 | Milestone 3 done: Env 2/3, 3 LFOs, 3 Functions (16 preset shapes), 3 Random (5 types), 3 Combinators (10 types), 4 Macros, 64-route matrix with sidechains, amp mod source, Mod Quantize, aftertouch (channel + poly), CC11, tempo sync. Interim until the UI milestone: functions use preset shapes (drawing editor in M7), keyboard curves are a single bend control (2-point editor in M7), quantize notes are a 12-bit mask (mini-keyboard in M7), routes are edited in a list (drag-and-drop in M7). Filter FM source menu moves to M4 with the filters. |
 | 2026-11-04 | Milestone 2 done: Wavetable + Utility engines, cross-mod, 40 generated wavetables, 34 generated noises, WAV import. Phase-transform shapes are our own set: Pulse Width, Skew, Mirror, Sync, Steps, Bend, Squeeze. Wavetable/noise list order is permanent (append only). |
+
+## 12. Described above, not built
+
+Checked against the code on 2026-12-31. None of these is a bug: they come from the original plan, and later work took priority. Each needs a decision: build it or drop it.
+
+| Section | Described | What there is |
+|---|---|---|
+| §3.1 | 2D / 3D wavetable view | One view |
+| §3.1 | Folder import and deleting of user wavetables; "Locate / Ignore" for a missing file | One file at a time; a missing file falls back to the factory selection |
+| §5.5 | Draw modes, grid with snap, shift, ×2, copy to another Function, user shape presets | Free drawing with curve handles, 16 preset shapes |
+| §5.9 | Velocity, aftertouch and keytrack curves with two movable points | One bend control per curve |
+| §6.2 | Compressor gain-reduction meter | None |
+| §6.2 | Multiband: on / off and input level per band | Amount, crossovers and three output levels |
+| §6.2 | Param EQ: a Q for every band | One Q shared by the three peaks |
+| §6.2 | Erode driven by an engine or a filter | Internal oscillator or noise |
+| §9 | Quality setting for oversampling; oversampled drive filters | Distortion effect only, always 2× |
